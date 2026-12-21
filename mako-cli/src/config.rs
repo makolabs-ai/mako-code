@@ -12,6 +12,12 @@ pub struct ProviderInfo {
 
 pub const PROVIDERS: &[ProviderInfo] = &[
     ProviderInfo {
+        name: "Mako Labs (Mako 1 Flash)",
+        url: "https://api.makolabs.ai/v1",
+        default_model: "mako-1-flash",
+        needs_key: true,
+    },
+    ProviderInfo {
         name: "OpenRouter",
         url: "https://openrouter.ai/api/v1",
         default_model: "anthropic/claude-sonnet-4",
@@ -36,7 +42,7 @@ pub const PROVIDERS: &[ProviderInfo] = &[
         needs_key: false,
     },
     ProviderInfo {
-        name: "Custom endpoint",
+        name: "OpenAI-Compatible (New-API / OneAPI / LiteLLM / Custom)",
         url: "",
         default_model: "",
         needs_key: true,
@@ -90,14 +96,28 @@ pub fn saved_api_url() -> Option<String> {
         .map(|s| s.to_string())
 }
 
+pub fn saved_lang() -> Option<String> {
+    load_config()
+        .get("lang")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+pub fn save_lang(lang: &str) {
+    let mut config = load_config();
+    config["lang"] = serde_json::json!(lang);
+    save_config(&config);
+}
+
 /// Interactive first-run setup. Returns (key, url, model) or None on cancel.
 pub fn interactive_setup() -> Option<(String, String, String)> {
-    fn fetch_openai_models(api_key: &str) -> Vec<String> {
-        let resp = ureq::get("https://api.openai.com/v1/models")
-            .set("Authorization", &format!("Bearer {api_key}"))
-            .call();
-
-        match resp {
+    fn fetch_compatible_models(base_url: &str, api_key: &str) -> Vec<String> {
+        let endpoint = format!("{}/models", base_url.trim_end_matches('/'));
+        let mut req = ureq::get(&endpoint);
+        if !api_key.is_empty() {
+            req = req.set("Authorization", &format!("Bearer {api_key}"));
+        }
+        match req.call() {
             Ok(r) => {
                 if let Ok(json) = r.into_json::<serde_json::Value>() {
                     let empty = vec![];
@@ -161,11 +181,15 @@ pub fn interactive_setup() -> Option<(String, String, String)> {
         String::new()
     };
 
-    let model = if provider.name == "OpenAI" {
-        let available_models = fetch_openai_models(&key);
+    let model = if provider.name == "OpenAI" || provider.url.is_empty() {
+        let available_models = fetch_compatible_models(&url, &key);
         if available_models.is_empty() {
-            ui::print_dim("  (could not fetch models — using default)");
-            provider.default_model.to_string()
+            if provider.default_model.is_empty() {
+                ui::prompt_input("  Model name:")
+            } else {
+                ui::print_dim("  (could not fetch models — using default)");
+                provider.default_model.to_string()
+            }
         } else {
             let refs: Vec<&str> = available_models.iter().map(|s| s.as_str()).collect();
             let model_choice = ui::select_menu("Choose a model:", &refs)?;

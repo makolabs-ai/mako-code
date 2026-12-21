@@ -6,7 +6,7 @@
 
 <br /><br />
 
-<p><strong>~20MB native Rust code editor and terminal coding agent by <a href="https://makolabs.ai">Mako Labs</a>.</strong><br />Built for Mako 1 Flash, OpenRouter, OpenAI, Anthropic, and local Ollama. No Electron. No telemetry.</p>
+<p><strong>~20MB native Rust code editor and terminal coding agent by <a href="https://github.com/makolabs-ai">Mako Labs</a>.</strong><br />Built for Mako 1 Flash, OpenRouter, OpenAI, Anthropic, New-API, and local Ollama. No Electron. No telemetry.</p>
 
 <p>
   <a href="https://github.com/makolabs-ai/mako-code/releases/latest"><img src="https://img.shields.io/github/v/release/makolabs-ai/mako-code?style=flat-square&color=1D4ED8&label=release" alt="Release"></a>
@@ -70,5 +70,5 @@ cd mako-cli && cargo run --release
 <br />
 
 <div align="center">
-  <sub><a href="https://makolabs.ai">Mako Labs</a> · <a href="mailto:hello@makolabs.ai">hello@makolabs.ai</a></sub>
+  <sub><a href="https://github.com/makolabs-ai">Mako Labs</a></sub>
 </div>

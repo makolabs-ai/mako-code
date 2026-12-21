@@ -60,9 +60,18 @@ fn dirs_next() -> Option<PathBuf> {
     }
 }
 
-/// Get the base URL for a given provider
+/// Get the chat completions URL for a given provider or custom OpenAI-compatible base URL
 fn get_provider_url(provider: &str) -> String {
-    match provider {
+    let trimmed = provider.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let base = trimmed.trim_end_matches('/');
+        if base.ends_with("/chat/completions") {
+            return base.to_string();
+        }
+        return format!("{base}/chat/completions");
+    }
+    match trimmed.to_lowercase().as_str() {
+        "mako" | "makolabs" => "https://api.makolabs.ai/v1/chat/completions".to_string(),
         "ollama" => "http://localhost:11434/v1/chat/completions".to_string(),
         "openrouter" | _ => "https://openrouter.ai/api/v1/chat/completions".to_string(),
     }

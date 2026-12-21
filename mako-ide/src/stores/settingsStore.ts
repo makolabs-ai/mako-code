@@ -14,6 +14,8 @@ interface Settings {
   vimMode: boolean;
   aiProvider: string;
   aiModel: string;
+  aiBaseUrl: string;
+  language: string;
   inlineAiEnabled: boolean;
 }
 
@@ -29,6 +31,8 @@ const defaultSettings: Settings = {
   vimMode: false,
   aiProvider: "openrouter",
   aiModel: "anthropic/claude-sonnet-4",
+  aiBaseUrl: "",
+  language: "auto",
   inlineAiEnabled: true,
 };
 

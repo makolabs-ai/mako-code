@@ -32,9 +32,10 @@ use std::path::PathBuf;
 
 #[derive(Clone, ValueEnum, Debug)]
 enum Backend {
-    /// Auto-detect: try api → ollama → stub
+    /// Auto-detect: try api -> ollama -> stub
     Auto,
-    /// OpenAI-compatible API
+    /// OpenAI-compatible API (Mako Labs, New-API, OneAPI, LiteLLM, OpenRouter, OpenAI, Anthropic)
+    #[value(alias = "openai-compatible", alias = "mako")]
     Api,
     /// Ollama local server
     Ollama,
@@ -76,8 +77,8 @@ struct Cli {
     #[arg(long, value_enum, default_value = "auto")]
     backend: Backend,
 
-    /// API base URL (default: OpenRouter)
-    #[arg(long, env = "CLIFCODE_API_URL")]
+    /// API base URL (supports any OpenAI-compatible gateway: Mako Labs, New-API, OneAPI, LiteLLM)
+    #[arg(long, alias = "base-url", env = "CLIFCODE_API_URL")]
     api_url: Option<String>,
 
     /// API key
@@ -85,8 +86,12 @@ struct Cli {
     api_key: Option<String>,
 
     /// Model name for API calls
-    #[arg(long, env = "CLIFCODE_API_MODEL")]
+    #[arg(long, alias = "model", env = "CLIFCODE_API_MODEL")]
     api_model: Option<String>,
+
+    /// Response language (e.g. auto, en, zh, zh-CN, zh-TW, ja, ko, es)
+    #[arg(long, env = "CLIFCODE_LANG")]
+    lang: Option<String>,
 
     /// Working directory (defaults to cwd)
     #[arg(long, short = 'w')]
@@ -117,17 +122,47 @@ struct Conversation {
     messages: Vec<serde_json::Value>,
 }
 
+fn language_directive(lang: &str) -> String {
+    match lang.trim().to_lowercase().as_str() {
+        "zh" | "zh-cn" | "zh_cn" | "chinese" => {
+            "LANGUAGE REQUIREMENT: Always respond in Simplified Chinese (简体中文), including explanations, reasoning summaries, and user-facing messages, while keeping code identifiers and file paths intact.".to_string()
+        }
+        "zh-tw" | "zh_tw" | "zh-hk" => {
+            "LANGUAGE REQUIREMENT: Always respond in Traditional Chinese (繁體中文), while keeping code identifiers and file paths intact.".to_string()
+        }
+        "ja" | "jp" | "japanese" => {
+            "LANGUAGE REQUIREMENT: Always respond in Japanese (日本語), while keeping code identifiers and file paths intact.".to_string()
+        }
+        "ko" | "korean" => {
+            "LANGUAGE REQUIREMENT: Always respond in Korean (한국어), while keeping code identifiers and file paths intact.".to_string()
+        }
+        "es" | "spanish" => {
+            "LANGUAGE REQUIREMENT: Always respond in Spanish, while keeping code identifiers and file paths intact.".to_string()
+        }
+        "en" | "en-us" | "english" => {
+            "LANGUAGE REQUIREMENT: Respond in English.".to_string()
+        }
+        "" | "auto" => {
+            "LANGUAGE REQUIREMENT: Always respond in the same language the user writes in (e.g., Simplified Chinese if the user writes in Chinese).".to_string()
+        }
+        other => {
+            format!("LANGUAGE REQUIREMENT: Always respond in {other}, while keeping code identifiers and file paths intact.")
+        }
+    }
+}
+
 impl Conversation {
-    fn new(workspace: &str, autonomy: &Autonomy, context_files: &[String]) -> Self {
+    fn new(workspace: &str, autonomy: &Autonomy, context_files: &[String], lang: &str) -> Self {
         let repo_map = repomap::scan_workspace(workspace);
         let auto_ctx = repomap::auto_context(workspace);
 
         let mut system_parts = vec![
             format!(
-                "You are ClifCode, an AI assistant that helps with coding and file tasks.\n\
+                "You are Mako Code (formerly ClifCode), an AI assistant that helps with coding and file tasks.\n\
                  Workspace: {workspace}\n\
                  Mode: {autonomy}\n\
                  Max turns: {}\n\n\
+                 {}\n\n\
                  CRITICAL BEHAVIOR RULES:\n\
                  1. BE PROACTIVE. When the user asks a question, READ files to find the answer. NEVER say \"could you provide more details\" or \"let me know\" when you can look it up yourself.\n\
                  2. When the user asks \"which is best/most likely/top\", READ the relevant data files and ANALYZE them. Give a direct answer with reasoning.\n\
@@ -140,7 +175,8 @@ impl Conversation {
                  9. NEVER ask the user to clarify something you can figure out from the files.\n\
                  10. READ COMPREHENSIVELY. When asked to analyze, summarize, or make recommendations about a directory or project, FIRST use list_files to see everything available, THEN read ALL relevant files — not just 1-2. Read every doc, every config, every data file that could inform your answer. Use multiple read_file calls in the same turn. Partial reading leads to bad answers.\n\
                  11. When creating a file based on analysis, make sure you have read ALL source material first. If there are 10 relevant files, read all 10 before writing your summary.",
-                tools::MAX_TURNS
+                tools::MAX_TURNS,
+                language_directive(lang),
             ),
             format!("Repo map:\n{repo_map}"),
         ];
@@ -681,6 +717,7 @@ fn print_help() {
     );
     let tools_cmds = [
         ("mode", "Switch autonomy level"),
+        ("lang", "Switch response language (auto, en, zh-CN, ja, ...)"),
         ("backend", "Show current backend"),
         ("config", "Re-run provider setup"),
     ];
@@ -791,10 +828,16 @@ fn main() -> Result<()> {
         _ => Autonomy::AutoEdit,
     };
 
+    let mut lang = cli
+        .lang
+        .clone()
+        .or_else(config::saved_lang)
+        .unwrap_or_else(|| "auto".to_string());
+
     // Non-interactive mode
     if cli.prompt.is_some() {
         let bk = resolve_backend(&cli)?;
-        let mut conv = Conversation::new(&workspace_str, &autonomy, &[]);
+        let mut conv = Conversation::new(&workspace_str, &autonomy, &[], &lang);
         let usage = run_turn(
             &bk,
             &mut conv,
@@ -843,11 +886,11 @@ fn main() -> Result<()> {
             }
             Err(e) => {
                 ui::print_error(&format!("  Cannot resume: {e}"));
-                conv = Conversation::new(&workspace_str, &autonomy, &context_files);
+                conv = Conversation::new(&workspace_str, &autonomy, &context_files, &lang);
             }
         }
     } else {
-        conv = Conversation::new(&workspace_str, &autonomy, &context_files);
+        conv = Conversation::new(&workspace_str, &autonomy, &context_files, &lang);
     }
 
     println!();
@@ -892,7 +935,7 @@ fn main() -> Result<()> {
             }
             "new" | "reset" => {
                 session_id = session::new_session_id();
-                conv = Conversation::new(&workspace_str, &autonomy, &context_files);
+                conv = Conversation::new(&workspace_str, &autonomy, &context_files, &lang);
                 session_prompt_tokens = 0;
                 session_completion_tokens = 0;
                 ui::print_dim("  New conversation started.");
@@ -995,7 +1038,7 @@ fn main() -> Result<()> {
                     if target.is_dir() {
                         let canonical = target.canonicalize().unwrap_or(target);
                         workspace_str = canonical.to_string_lossy().to_string();
-                        conv = Conversation::new(&workspace_str, &autonomy, &context_files);
+                        conv = Conversation::new(&workspace_str, &autonomy, &context_files, &lang);
                         context_files.clear();
                         ui::print_success(&format!("  Workspace: {workspace_str}"));
                     } else {
@@ -1004,7 +1047,7 @@ fn main() -> Result<()> {
                 } else {
                     // cd with no args → go home
                     workspace_str = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-                    conv = Conversation::new(&workspace_str, &autonomy, &context_files);
+                    conv = Conversation::new(&workspace_str, &autonomy, &context_files, &lang);
                     context_files.clear();
                     ui::print_success(&format!("  Workspace: {workspace_str}"));
                 }
@@ -1068,6 +1111,27 @@ fn main() -> Result<()> {
                         _ => Autonomy::FullAuto,
                     };
                     ui::print_success(&format!("  Mode: {autonomy}"));
+                }
+                continue;
+            }
+            "lang" | "language" => {
+                let next_lang = if let Some(arg) = parts.get(1) {
+                    Some(arg.trim().to_string())
+                } else {
+                    let langs = &["auto", "en", "zh-CN", "zh-TW", "ja", "ko", "es"];
+                    ui::select_menu("Response language:", langs).map(|i| langs[i].to_string())
+                };
+                if let Some(new_lang) = next_lang {
+                    lang = new_lang;
+                    config::save_lang(&lang);
+                    // Refresh system prompt so the new language takes effect immediately
+                    let fresh = Conversation::new(&workspace_str, &autonomy, &context_files, &lang);
+                    if let Some(sys) = fresh.messages.into_iter().next() {
+                        if !conv.messages.is_empty() {
+                            conv.messages[0] = sys;
+                        }
+                    }
+                    ui::print_success(&format!("  Language: {lang} (saved)"));
                 }
                 continue;
             }
