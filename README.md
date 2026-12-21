@@ -24,10 +24,6 @@
   <a href="https://makolabs.ai">Mako Labs</a>
 </p>
 
-<br />
-
-<img src="clif-pad-ide/www/117shots_so.png" alt="Mako Code Desktop IDE" width="880" />
-
 </div>
 
 > [!NOTE]
@@ -87,17 +83,6 @@ Modern AI editors ship 400MB Electron bundles that burn half a gigabyte of RAM b
 </td>
 </tr>
 </table>
-
-<details open>
-<summary><strong>More Screenshots</strong></summary>
-<br />
-<table>
-<tr>
-  <td width="50%"><img src="clif-pad-ide/www/30shots_so.png" alt="Mako Code Agent Sidebar" width="100%" /></td>
-  <td width="50%"><img src="clif-pad-ide/www/900shots_so.png" alt="Mako Code Themes and Terminal" width="100%" /></td>
-</tr>
-</table>
-</details>
 
 ---
 
