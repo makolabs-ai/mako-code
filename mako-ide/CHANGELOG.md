@@ -1,3 +1,10 @@
+# [1.74.0](https://github.com/makolabs-ai/mako-code/compare/v1.73.0...v1.74.0) (2026-12-21)
+
+
+### Features
+
+* **mako-ide:** add CommandPalette, InlineAiWidget, Breadcrumbs, SearchPanel and UI/agent overhaul ([26d4f88](https://github.com/makolabs-ai/mako-code/commit/26d4f88060d58e00fa937d8590b86bcf492511e0))
+
 # [1.73.0](https://github.com/makolabs-ai/mako-code/compare/v1.72.0...v1.73.0) (2026-12-21)
 
 
