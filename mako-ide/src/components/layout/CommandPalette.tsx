@@ -1,4 +1,5 @@
 import { Component, For, Show, createSignal, createMemo, createEffect, onMount, onCleanup } from "solid-js";
+import { t } from "../../lib/i18n";
 import {
   showCommandPalette,
   setShowCommandPalette,
@@ -399,7 +400,7 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
       },
       {
         id: "cmd:about",
-        title: "Help: About ClifPad / ClifCode",
+        title: t("palette.about"),
         badge: "Help",
         kind: "command",
         action: () => {

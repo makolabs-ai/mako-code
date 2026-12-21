@@ -2,6 +2,7 @@ import { Component, Show, For, lazy, Suspense } from "solid-js";
 import { activeFile, openFiles, projectRoot, getRecentFolders } from "../../stores/fileStore";
 import { openCommandPalette, showPanel, setSidebarTab } from "../../stores/uiStore";
 import Breadcrumbs from "../editor/Breadcrumbs";
+import { t } from "../../lib/i18n";
 
 const TabBar = lazy(() => import("../editor/TabBar"));
 const MonacoEditor = lazy(() => import("../editor/MonacoEditor"));
@@ -26,30 +27,33 @@ const EmptyState: Component<EditorAreaProps> = (props) => {
       <div class="flex flex-col items-center max-w-[480px] w-full gap-6">
         {/* Brand header */}
         <div class="flex flex-col items-center gap-2.5 text-center">
-          <div
-            class="flex items-center justify-center rounded-2xl"
-            style={{
-              width: "48px",
-              height: "48px",
-              background: "color-mix(in srgb, var(--accent-primary) 14%, var(--bg-surface))",
-              border: "1px solid color-mix(in srgb, var(--accent-primary) 32%, transparent)",
-              color: "var(--accent-primary)",
-              "font-family": "var(--font-mono)",
-              "font-size": "18px",
-              "font-weight": "800",
-              "letter-spacing": "-1px",
-            }}
+          <svg
+            width="48"
+            height="48"
+            viewBox="0 0 32 32"
+            fill="none"
+            xmlns="http://www.w3.org/2000/svg"
+            style={{ "border-radius": "12px" }}
           >
-            {"< >"}
-          </div>
+            <defs>
+              <linearGradient id="makoEmptyBg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#0A2463" />
+                <stop offset="0.55" stop-color="#14399E" />
+                <stop offset="1" stop-color="#1D4ED8" />
+              </linearGradient>
+            </defs>
+            <rect width="32" height="32" rx="7" fill="url(#makoEmptyBg)" />
+            <path d="M7 23.5L13.2 8.5H16.6L14.2 15.8L20.8 8.5H25L22.5 23.5H19.1L20.7 13.8L14.3 20.9H11.9L13.2 14.3L10.3 23.5H7Z" fill="#FAF9F5" />
+            <path d="M21.4 8.5H25L24.4 12.1L21.4 8.5Z" fill="#111110" />
+          </svg>
           <div>
             <h1 class="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
-              {projectRoot() ? "Ready to code" : "ClifCode Studio"}
+              {projectRoot() ? t("welcome.ready") : "Mako Code"}
             </h1>
             <p class="text-xs mt-1" style={{ color: "var(--text-muted)" }}>
               {projectRoot()
-                ? "Jump to any file, symbol, or launch an inline AI workflow."
-                : "Open a repository or start an AI-assisted workspace."}
+                ? t("welcome.subtitleReady")
+                : t("welcome.subtitleEmpty")}
             </p>
           </div>
         </div>
@@ -79,8 +83,8 @@ const EmptyState: Component<EditorAreaProps> = (props) => {
                   </svg>
                 </span>
                 <div class="min-w-0">
-                  <div class="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>Quick Open</div>
-                  <div class="text-[11px]" style={{ color: "var(--text-muted)" }}>⌘P · Files & symbols</div>
+                  <div class="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>{t("welcome.quickOpen")}</div>
+                  <div class="text-[11px]" style={{ color: "var(--text-muted)" }}>{t("welcome.quickOpenHint")}</div>
                 </div>
               </button>
             }
@@ -103,8 +107,8 @@ const EmptyState: Component<EditorAreaProps> = (props) => {
                 </svg>
               </span>
               <div class="min-w-0">
-                <div class="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>Open Folder</div>
-                <div class="text-[11px]" style={{ color: "var(--text-muted)" }}>Load local project</div>
+                <div class="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>{t("common.openFolder")}</div>
+                <div class="text-[11px]" style={{ color: "var(--text-muted)" }}>{t("welcome.loadLocalProject")}</div>
               </div>
             </button>
           </Show>
@@ -135,8 +139,8 @@ const EmptyState: Component<EditorAreaProps> = (props) => {
                   </svg>
                 </span>
                 <div class="min-w-0">
-                  <div class="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>Search Code</div>
-                  <div class="text-[11px]" style={{ color: "var(--text-muted)" }}>⌘⇧F · Find in files</div>
+                  <div class="text-xs font-semibold" style={{ color: "var(--text-primary)" }}>{t("welcome.searchCode")}</div>
+                  <div class="text-[11px]" style={{ color: "var(--text-muted)" }}>{t("welcome.searchCodeHint")}</div>
                 </div>
               </button>
             }

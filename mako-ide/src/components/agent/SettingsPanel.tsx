@@ -2,6 +2,7 @@
 import { Component, For, Show } from "solid-js";
 import type { Accessor } from "solid-js";
 import { settings, updateSettings } from "../../stores/settingsStore";
+import { t, LANGUAGE_OPTIONS } from "../../lib/i18n";
 import { PROVIDERS, POPULAR_MODELS } from "./constants";
 
 interface SettingsPanelProps {
@@ -23,7 +24,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
       {/* Provider */}
       <div>
         <label style={{ "font-size": "11px", color: "var(--text-muted)", "font-weight": "500" }}>
-          Provider
+          {t("settings.provider")}
         </label>
         <div class="flex gap-1.5 mt-1">
           <For each={PROVIDERS}>
@@ -51,7 +52,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
       {/* Model */}
       <div>
         <label style={{ "font-size": "11px", color: "var(--text-muted)", "font-weight": "500" }}>
-          Model
+          {t("settings.model")}
         </label>
         <select
           class="w-full mt-1 rounded-md px-2 py-1.5 outline-none"
@@ -75,7 +76,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
       <Show when={settings().aiProvider !== "ollama"}>
         <div>
           <label style={{ "font-size": "11px", color: "var(--text-muted)", "font-weight": "500" }}>
-            API Key
+            {t("settings.apiKey")}
           </label>
           <div class="flex gap-1.5 mt-1">
             <input
@@ -87,7 +88,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
                 border: "1px solid var(--border-muted)",
                 "font-size": "12px",
               }}
-              placeholder="Update API key..."
+              placeholder={t("settings.apiKeyPlaceholder")}
               value={props.apiKeyInput()}
               onInput={(e) => props.setApiKeyInput(e.currentTarget.value)}
               onKeyDown={(e) => {
@@ -106,25 +107,51 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
               disabled={!props.apiKeyInput().trim()}
               onClick={props.handleSaveApiKey}
             >
-              Save
+              {t("common.save")}
             </button>
           </div>
           <Show when={props.hasApiKey()}>
             <span style={{ "font-size": "10px", color: "var(--accent-green)" }}>
-              Key configured
+              {t("settings.keyConfigured")}
             </span>
           </Show>
         </div>
       </Show>
 
+      {/* Language */}
+      <div>
+        <label style={{ "font-size": "11px", color: "var(--text-muted)", "font-weight": "500" }}>
+          {t("settings.language")}
+        </label>
+        <select
+          class="w-full mt-1 rounded-md px-2 py-1.5 outline-none"
+          style={{
+            background: "var(--bg-base)",
+            color: "var(--text-primary)",
+            border: "1px solid var(--border-muted)",
+            "font-size": "12px",
+            cursor: "pointer",
+          }}
+          value={settings().language || "auto"}
+          onChange={(e) => updateSettings({ language: e.currentTarget.value })}
+        >
+          <For each={LANGUAGE_OPTIONS}>
+            {(lang) => <option value={lang.value}>{lang.label}</option>}
+          </For>
+        </select>
+        <p style={{ "font-size": "10px", color: "var(--text-muted)", margin: "2px 0 0 0", opacity: "0.7" }}>
+          {t("settings.languageHint")}
+        </p>
+      </div>
+
       {/* Inline AI toggle */}
       <div class="flex items-center justify-between">
         <div>
           <span style={{ "font-size": "11px", color: "var(--text-muted)", "font-weight": "500" }}>
-            Inline AI Completions
+            {t("settings.inlineAi")}
           </span>
           <p style={{ "font-size": "10px", color: "var(--text-muted)", margin: "2px 0 0 0", opacity: "0.7" }}>
-            Ghost text as you type · Tab to accept
+            {t("settings.inlineAiHint")}
           </p>
         </div>
         <button
@@ -138,7 +165,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
             cursor: "pointer",
             position: "relative",
           }}
-          title={settings().inlineAiEnabled ? "Disable inline AI" : "Enable inline AI"}
+          title={settings().inlineAiEnabled ? t("settings.inlineAiDisable") : t("settings.inlineAiEnable")}
         >
           <span
             style={{

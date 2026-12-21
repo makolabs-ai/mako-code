@@ -6,6 +6,7 @@ import { ptySpawn, ptyWrite, ptyResize, ptyKill, onPtyOutput, onPtyExit } from "
 import { theme, fontSize } from "../../stores/uiStore";
 import { settings } from "../../stores/settingsStore";
 import { terminalThemes } from "../../lib/terminalThemes";
+import { t } from "../../lib/i18n";
 import {
   terminalTabs,
   activeTerminalId,
@@ -356,9 +357,9 @@ const TerminalPanel: Component<TerminalPanelProps> = (props) => {
               onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text-primary)"; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-muted)"; }}
               onClick={props.onLaunchClifCode}
-              title="Launch ClifCode AI agent in terminal"
+              title={t("terminal.launchMakoCli")}
             >
-              ClifCode
+              Mako CLI
             </button>
             <button
               class="flex items-center justify-center"

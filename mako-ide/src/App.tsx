@@ -184,9 +184,9 @@ function handleSidebarResize(e: MouseEvent) {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     if (root) {
       const folder = root.split("/").pop() || root;
-      getCurrentWindow().setTitle(`${folder} — ClifPad`);
+      getCurrentWindow().setTitle(`${folder} - Mako Code`);
     } else {
-      getCurrentWindow().setTitle("ClifPad — No folder open");
+      getCurrentWindow().setTitle("Mako Code");
     }
   });
 

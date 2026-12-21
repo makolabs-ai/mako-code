@@ -520,7 +520,7 @@ const StatusBar: Component<{ onShowAbout?: () => void }> = (_props) => {
             }}
             title={
               updateStatus().state === "idle"
-                ? `ClifPad v${appVersion()} — click to check for updates`
+                ? `Mako Code v${appVersion()} - click to check for updates`
                 : updateStatus().state === "up-to-date"
                 ? "Already on latest version"
                 : undefined

@@ -5,6 +5,7 @@ import type { Theme } from "../../stores/uiStore";
 import { settings, updateSettings } from "../../stores/settingsStore";
 import { projectRoot } from "../../stores/fileStore";
 import { MONO_FONTS, loadGoogleFont, applyUiFont } from "../../lib/fonts";
+import { t } from "../../lib/i18n";
 
 // ---------------------------------------------------------------------------
 // Inline SVG icons
@@ -440,35 +441,35 @@ const TopBar: Component<{
           three traffic-light circles with a comfortable right gutter. */}
       <div data-tauri-drag-region style={{ width: "70px", height: "44px", "flex-shrink": "0" }} />
 
-      {/* Logo + ClifCode + project name + mode toggle */}
+      {/* Logo + Mako Code + project name + mode toggle */}
       <div
         class="flex items-center gap-2 min-w-0"
         style={{ "flex-shrink": "1", "margin-right": "10px" }}
       >
-        <div
-          style={{
-            width: "30px",
-            height: "22px",
-            background: "var(--accent-primary)",
-            "border-radius": "5px",
-            display: "flex",
-            "align-items": "center",
-            "justify-content": "center",
-            "font-family": '"Fira Code", "JetBrains Mono", "SF Mono", monospace',
-            "font-size": "14px",
-            "font-weight": "900",
-            color: "var(--accent-text, #fff)",
-            "letter-spacing": "-1px",
-            "flex-shrink": "0",
-          }}
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 32 32"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          style={{ "flex-shrink": "0", "border-radius": "6px" }}
         >
-          {"< >"}
-        </div>
+          <defs>
+            <linearGradient id="makoTopBarBg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#0A2463" />
+              <stop offset="0.55" stop-color="#14399E" />
+              <stop offset="1" stop-color="#1D4ED8" />
+            </linearGradient>
+          </defs>
+          <rect width="32" height="32" rx="7" fill="url(#makoTopBarBg)" />
+          <path d="M7 23.5L13.2 8.5H16.6L14.2 15.8L20.8 8.5H25L22.5 23.5H19.1L20.7 13.8L14.3 20.9H11.9L13.2 14.3L10.3 23.5H7Z" fill="#FAF9F5" />
+          <path d="M21.4 8.5H25L24.4 12.1L21.4 8.5Z" fill="#111110" />
+        </svg>
         <span
           class="topbar-brand text-sm font-semibold"
           style={{ color: "var(--text-primary)", "white-space": "nowrap" }}
         >
-          ClifCode
+          Mako Code
         </span>
         <Show
           when={getProjectName()}
@@ -483,9 +484,9 @@ const TopBar: Component<{
                 "white-space": "nowrap",
               }}
               onClick={() => props.onOpenFolder()}
-              title="Open project folder"
+              title={t("common.openFolderTitle")}
             >
-              Open Folder…
+              {t("common.openFolderEllipsis")}
             </button>
           }
         >
