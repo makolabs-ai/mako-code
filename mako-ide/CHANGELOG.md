@@ -1,3 +1,10 @@
+# [1.73.0](https://github.com/makolabs-ai/mako-code/compare/v1.72.0...v1.73.0) (2026-12-21)
+
+
+### Features
+
+* add multi-language (--lang / /lang) and custom OpenAI-compatible gateway support ([#2](https://github.com/makolabs-ai/mako-code/issues/2)) ([40d919d](https://github.com/makolabs-ai/mako-code/commit/40d919d370ecf6a482a9459171f0a5cf744b2015))
+
 # [1.72.0](https://github.com/DLhugly/Clif-Code/compare/v1.71.0...v1.72.0) (2026-06-24)
 
 
