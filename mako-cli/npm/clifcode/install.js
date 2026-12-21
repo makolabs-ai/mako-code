@@ -82,7 +82,7 @@ async function main() {
     console.log(`[clifcode] Binary installed successfully.`);
   } catch (err) {
     console.warn(`[clifcode] Failed to download binary: ${err.message}`);
-    console.warn(`[clifcode] You can build from source: cd clif-code-tui && cargo install --path .`);
+    console.warn(`[clifcode] You can build from source: cd mako-cli && cargo install --path .`);
     // Exit 0 so npm install doesn't fail
   }
 }

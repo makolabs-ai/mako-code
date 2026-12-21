@@ -7,14 +7,14 @@ node_modules/
 dist/
 
 # ClifPad (Tauri desktop app)
-clif-pad-ide/src-tauri/target/
-clif-pad-ide/src-tauri/gen/
-clif-pad-ide/dist/
-clif-pad-ide/node_modules/
+mako-ide/src-tauri/target/
+mako-ide/src-tauri/gen/
+mako-ide/dist/
+mako-ide/node_modules/
 
 # ClifCode (Rust TUI agent)
-clif-code-tui/target/
-clif-code-tui/npm/@clifcode/*/bin/
+mako-cli/target/
+mako-cli/npm/@clifcode/*/bin/
 
 # Environment
 .env

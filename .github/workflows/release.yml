@@ -31,15 +31,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: clif-pad-ide/package-lock.json
+          cache-dependency-path: mako-ide/package-lock.json
 
-      - run: cd clif-pad-ide && npm ci
+      - run: cd mako-ide && npm ci
 
       - name: Run semantic-release
         id: semantic
         uses: cycjimmy/semantic-release-action@v4
         with:
-          working_directory: clif-pad-ide
+          working_directory: mako-ide
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -80,14 +80,14 @@ jobs:
         run: |
           VERSION="${{ needs.release.outputs.version }}"
           git pull origin main || true
-          sed -i '' "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" clif-pad-ide/src-tauri/tauri.conf.json
-          cd clif-pad-ide && node scripts/bump-version.js "$VERSION"
+          sed -i '' "s/\"version\": \".*\"/\"version\": \"$VERSION\"/" mako-ide/src-tauri/tauri.conf.json
+          cd mako-ide && node scripts/bump-version.js "$VERSION"
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: clif-pad-ide/package-lock.json
+          cache-dependency-path: mako-ide/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -95,17 +95,17 @@ jobs:
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: clif-pad-ide/src-tauri -> target
+          workspaces: mako-ide/src-tauri -> target
           cache-on-failure: true
 
       - name: Install create-dmg
         run: brew install create-dmg || npm install -g create-dmg
 
       - name: Install npm dependencies
-        run: cd clif-pad-ide && npm ci
+        run: cd mako-ide && npm ci
 
       - name: Build frontend
-        run: cd clif-pad-ide && npm run build
+        run: cd mako-ide && npm run build
 
       - name: Build & bundle ClifPad
         uses: tauri-apps/tauri-action@v0
@@ -119,7 +119,7 @@ jobs:
           releaseBody: "See the assets to download and install ClifPad."
           releaseDraft: false
           prerelease: false
-          projectPath: clif-pad-ide
+          projectPath: mako-ide
           args: --target ${{ matrix.target }}
           includeUpdaterJson: true
           updaterJsonKeepUniversal: true
@@ -128,7 +128,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.release.outputs.version }}
-          files: clif-pad-ide/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.sha256
+          files: mako-ide/src-tauri/target/${{ matrix.target }}/release/bundle/**/*.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -154,26 +154,26 @@ jobs:
         run: |
           $VERSION = "${{ needs.release.outputs.version }}"
           git pull origin main
-          cd clif-pad-ide && node scripts/bump-version.js "$VERSION"
+          cd mako-ide && node scripts/bump-version.js "$VERSION"
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: clif-pad-ide/package-lock.json
+          cache-dependency-path: mako-ide/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: clif-pad-ide/src-tauri -> target
+          workspaces: mako-ide/src-tauri -> target
           cache-on-failure: true
 
       - name: Install npm dependencies
-        run: cd clif-pad-ide && npm ci
+        run: cd mako-ide && npm ci
 
       - name: Build frontend
-        run: cd clif-pad-ide && npm run build
+        run: cd mako-ide && npm run build
 
       - name: Build & bundle ClifPad
         uses: tauri-apps/tauri-action@v0
@@ -187,7 +187,7 @@ jobs:
           releaseBody: "See the assets to download and install ClifPad."
           releaseDraft: false
           prerelease: false
-          projectPath: clif-pad-ide
+          projectPath: mako-ide
           includeUpdaterJson: true
           updaterJsonKeepUniversal: true
 
@@ -224,26 +224,26 @@ jobs:
         run: |
           VERSION="${{ needs.release.outputs.version }}"
           git pull origin main || true
-          cd clif-pad-ide && node scripts/bump-version.js "$VERSION"
+          cd mako-ide && node scripts/bump-version.js "$VERSION"
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: clif-pad-ide/package-lock.json
+          cache-dependency-path: mako-ide/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: clif-pad-ide/src-tauri -> target
+          workspaces: mako-ide/src-tauri -> target
           cache-on-failure: true
 
       - name: Install npm dependencies
-        run: cd clif-pad-ide && npm ci
+        run: cd mako-ide && npm ci
 
       - name: Build frontend
-        run: cd clif-pad-ide && npm run build
+        run: cd mako-ide && npm run build
 
       - name: Build & bundle ClifPad
         uses: tauri-apps/tauri-action@v0
@@ -257,7 +257,7 @@ jobs:
           releaseBody: "See the assets to download and install ClifPad."
           releaseDraft: false
           prerelease: false
-          projectPath: clif-pad-ide
+          projectPath: mako-ide
           includeUpdaterJson: true
           updaterJsonKeepUniversal: true
 
@@ -307,12 +307,12 @@ jobs:
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: clif-code-tui -> target
+          workspaces: mako-cli -> target
           cache-on-failure: true
 
       - name: Sync version
         shell: bash
-        working-directory: clif-code-tui
+        working-directory: mako-cli
         run: |
           VERSION="${{ needs.release.outputs.version }}"
           sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
@@ -325,7 +325,7 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu
 
       - name: Build
-        working-directory: clif-code-tui
+        working-directory: mako-cli
         shell: bash
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
@@ -334,16 +334,16 @@ jobs:
       - name: Strip binary (Unix)
         if: runner.os != 'Windows'
         shell: bash
-        run: strip clif-code-tui/target/${{ matrix.target }}/release/clifcode || true
+        run: strip mako-cli/target/${{ matrix.target }}/release/clifcode || true
 
       - name: Prepare artifact
         shell: bash
         run: |
           mkdir -p dist
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            cp clif-code-tui/target/${{ matrix.target }}/release/clifcode.exe dist/${{ matrix.binary }}
+            cp mako-cli/target/${{ matrix.target }}/release/clifcode.exe dist/${{ matrix.binary }}
           else
-            cp clif-code-tui/target/${{ matrix.target }}/release/clifcode dist/${{ matrix.binary }}
+            cp mako-cli/target/${{ matrix.target }}/release/clifcode dist/${{ matrix.binary }}
           fi
 
       - name: Upload to GitHub Release
@@ -370,13 +370,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Sync version
-        working-directory: clif-code-tui
+        working-directory: mako-cli
         run: |
           VERSION="${{ needs.release.outputs.version }}"
           sed -i "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
 
       - name: Publish
-        working-directory: clif-code-tui
+        working-directory: mako-cli
         run: cargo publish --allow-dirty
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

@@ -63,7 +63,7 @@ Modern AI editors ship 400MB Electron bundles that burn half a gigabyte of RAM b
 <tr>
 <td width="50%" valign="top">
 
-### Desktop IDE (`clif-pad-ide`)
+### Desktop IDE (`mako-ide`)
 - **Monaco Editor:** 70+ languages, IntelliSense, multi-cursor, and code folding.
 - **Native PTY Terminal:** Multi-tab terminal running side by side with the agent.
 - **Built-in Rust Git:** Stage, diff, commit, push/pull, and visual commit graph.
@@ -73,7 +73,7 @@ Modern AI editors ship 400MB Electron bundles that burn half a gigabyte of RAM b
 </td>
 <td width="50%" valign="top">
 
-### Terminal Agent (`clif-code-tui`)
+### Terminal Agent (`mako-cli`)
 - **Pure Rust Binary:** Fast startup, streaming responses, zero runtime dependencies.
 - **3 Autonomy Modes:** `suggest` (confirm writes), `auto-edit` (inline diff), and `full-auto`.
 - **Works With Any Model:** Built for **Mako 1 Flash**, plus OpenRouter, OpenAI, Anthropic, and local Ollama.
@@ -136,16 +136,16 @@ clifcode -w /path/to/project            # set workspace
 
 ```bash
 # Desktop IDE (Tauri 2 + SolidJS)
-cd clif-pad-ide && npm install && npm run tauri dev
+cd mako-ide && npm install && npm run tauri dev
 
 # Terminal Agent (Pure Rust)
-cd clif-code-tui && cargo run --release
+cd mako-cli && cargo run --release
 ```
 
 ```text
 mako-code/
-├── clif-pad-ide/          Desktop IDE (Tauri 2 + SolidJS + Monaco)
-├── clif-code-tui/         Terminal agent (pure Rust)
+├── mako-ide/          Desktop IDE (Tauri 2 + SolidJS + Monaco)
+├── mako-cli/         Terminal agent (pure Rust)
 ├── assets/                Brand marks and media
 ├── docs/                  Architecture and layout notes
 └── .github/workflows/     CI/CD and multi-platform releases

@@ -64,7 +64,7 @@ jobs:
 
       - name: Bump version
         shell: bash
-        working-directory: clif-code-tui
+        working-directory: mako-cli
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           sed -i.bak "s/^version = \".*\"/version = \"$VERSION\"/" Cargo.toml
@@ -78,7 +78,7 @@ jobs:
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: clif-code-tui -> target
+          workspaces: mako-cli -> target
           cache-on-failure: true
 
       - name: Install cross (Linux ARM64)
@@ -86,7 +86,7 @@ jobs:
         run: cargo install cross --git https://github.com/cross-rs/cross
 
       - name: Build
-        working-directory: clif-code-tui
+        working-directory: mako-cli
         shell: bash
         run: |
           if [[ "${{ matrix.cross }}" == "true" ]]; then
@@ -99,21 +99,21 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          strip clif-code-tui/target/${{ matrix.target }}/release/clifcode || true
+          strip mako-cli/target/${{ matrix.target }}/release/clifcode || true
 
       - name: Prepare artifact (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           mkdir -p dist
-          cp clif-code-tui/target/${{ matrix.target }}/release/clifcode dist/clifcode-${{ matrix.target }}
+          cp mako-cli/target/${{ matrix.target }}/release/clifcode dist/clifcode-${{ matrix.target }}
 
       - name: Prepare artifact (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           mkdir -p dist
-          cp clif-code-tui/target/${{ matrix.target }}/release/clifcode.exe dist/clifcode-${{ matrix.target }}.exe
+          cp mako-cli/target/${{ matrix.target }}/release/clifcode.exe dist/clifcode-${{ matrix.target }}.exe
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -187,7 +187,7 @@ jobs:
       - name: Prepare package
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          PKG_DIR="clif-code-tui/npm/@clifcode/${{ matrix.package }}"
+          PKG_DIR="mako-cli/npm/@clifcode/${{ matrix.package }}"
 
           # Patch version
           cd "$PKG_DIR"
@@ -208,7 +208,7 @@ jobs:
           fi
 
       - name: Publish
-        working-directory: clif-code-tui/npm/@clifcode/${{ matrix.package }}
+        working-directory: mako-cli/npm/@clifcode/${{ matrix.package }}
         run: npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -238,7 +238,7 @@ jobs:
           fi
 
       - name: Patch version
-        working-directory: clif-code-tui/npm/clifcode
+        working-directory: mako-cli/npm/clifcode
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           node -e "
@@ -253,7 +253,7 @@ jobs:
           "
 
       - name: Publish
-        working-directory: clif-code-tui/npm/clifcode
+        working-directory: mako-cli/npm/clifcode
         run: npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
