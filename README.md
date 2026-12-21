@@ -1,31 +1,30 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="logo.svg">
-    <source media="(prefers-color-scheme: light)" srcset="logo.svg">
-    <img src="logo.svg" alt="ClifCode" width="600" />
-  </picture>
+  <img src="assets/mako-logo.svg" alt="Mako Code (formerly ClifCode)" width="460" />
 </p>
 
 <p align="center">
-  <strong>~20MB native code editor with built-in AI agents. Ships fast.</strong>
+  <strong>~20MB native Rust code editor + terminal coding agent by Mako Labs. Ships fast.</strong>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Proprietary-blue?style=flat-square" alt="Proprietary License"></a>
-  <a href="https://github.com/DLhugly/Clif-Code/releases"><img src="https://img.shields.io/github/v/release/DLhugly/Clif-Code?label=release&color=blue&style=flat-square" alt="Release"></a>
+  <a href="https://github.com/makolabs-ai/mako-code/releases"><img src="https://img.shields.io/github/v/release/makolabs-ai/mako-code?label=release&color=blue&style=flat-square" alt="Release"></a>
   <a href="https://crates.io/crates/clifcode"><img src="https://img.shields.io/crates/v/clifcode?color=e6522c&style=flat-square" alt="crates.io"></a>
   <a href="https://www.npmjs.com/package/clifcode"><img src="https://img.shields.io/npm/v/clifcode?color=red&label=npm&style=flat-square" alt="npm"></a>
-  <a href="https://github.com/DLhugly/Clif-Code/stargazers"><img src="https://img.shields.io/github/stars/DLhugly/Clif-Code?style=flat-square&color=yellow" alt="Stars"></a>
+  <a href="https://github.com/makolabs-ai/mako-code/stargazers"><img src="https://img.shields.io/github/stars/makolabs-ai/mako-code?style=flat-square&color=yellow" alt="Stars"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey?style=flat-square" alt="Platform">
 </p>
 
 <p align="center">
-  <a href="https://clifcode.io">Website</a> ·
+  <a href="https://makolabs.ai">Mako Labs</a> ·
   <a href="#get-it">Download</a> ·
-  <a href="#clifpad">ClifPad</a> ·
-  <a href="#clifcode-tui">ClifCode TUI</a> ·
+  <a href="#clifpad">Desktop IDE</a> ·
+  <a href="#clifcode-tui">Terminal Agent</a> ·
   <a href="#build">Development</a>
 </p>
+
+> [!NOTE]
+> **Formerly ClifCode:** ClifCode is now **Mako Code**, the native Rust editor and terminal coding agent from **[Mako Labs](https://makolabs.ai)**. Existing `clifcode` links, stars, forks, and git remotes redirect here automatically. Crate and CLI package renames are coming in the next release.
 
 ---
 
@@ -49,7 +48,7 @@ Both work with any LLM via OpenRouter, OpenAI, Anthropic, or Ollama (fully local
 </p>
 
 <p align="center">
-  <img src="SplashScreen.png" alt="ClifPad Logo" width="800" />
+  <img src="assets/SplashScreen.png" alt="ClifPad Logo" width="800" />
 </p>
 
 ---
