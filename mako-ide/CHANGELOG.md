@@ -1,3 +1,10 @@
+# [1.75.0](https://github.com/makolabs-ai/mako-code/compare/v1.74.0...v1.75.0) (2026-12-21)
+
+
+### Features
+
+* **mako-ide:** add desktop UI i18n (en/zh-CN/ja/ko/es/auto) and Mako Code branding ([451684b](https://github.com/makolabs-ai/mako-code/commit/451684b88862a42eead0660596ea5e6c03e3203a))
+
 # [1.74.0](https://github.com/makolabs-ai/mako-code/compare/v1.73.0...v1.74.0) (2026-12-21)
 
 
