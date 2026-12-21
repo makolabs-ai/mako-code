@@ -7,6 +7,18 @@ const {
   showPanel,
   hidePanel,
   setPanelVisibility,
+  isZenMode,
+  toggleZenMode,
+  showCommandPalette,
+  setShowCommandPalette,
+  commandPaletteMode,
+  openCommandPalette,
+  sidebarTab,
+  setSidebarTab,
+  showInlineAi,
+  setShowInlineAi,
+  editorCursor,
+  setEditorCursor,
 } = await import("../uiStore");
 
 describe("Panel visibility — togglePanel", () => {
@@ -79,5 +91,55 @@ describe("Panel visibility — setPanelVisibility", () => {
   it("hides panels not in the provided list", () => {
     setPanelVisibility(["editor"]);
     expect(visiblePanels().has("agent")).toBe(false);
+  });
+});
+
+describe("Zen Focus Mode, Command Palette, SidebarTab, Inline AI & Cursor", () => {
+  beforeEach(() => {
+    setPanelVisibility(["editor", "terminal", "files", "agent"]);
+    if (isZenMode()) toggleZenMode();
+    setShowCommandPalette(false);
+    setSidebarTab("files");
+    setShowInlineAi(false);
+  });
+
+  it("toggleZenMode collapses to editor-only and restores previous panels", () => {
+    setPanelVisibility(["editor", "files", "agent"]);
+    toggleZenMode();
+    expect(isZenMode()).toBe(true);
+    expect(Array.from(visiblePanels())).toEqual(["editor"]);
+    toggleZenMode();
+    expect(isZenMode()).toBe(false);
+    expect(visiblePanels().has("files")).toBe(true);
+    expect(visiblePanels().has("agent")).toBe(true);
+    expect(visiblePanels().has("terminal")).toBe(false);
+  });
+
+  it("openCommandPalette sets mode and opens palette", () => {
+    openCommandPalette("symbols");
+    expect(showCommandPalette()).toBe(true);
+    expect(commandPaletteMode()).toBe("symbols");
+  });
+
+  it("setSidebarTab switches to search/git/analyze", () => {
+    setSidebarTab("search");
+    expect(sidebarTab()).toBe("search");
+    setSidebarTab("analyze");
+    expect(sidebarTab()).toBe("analyze");
+  });
+
+  it("setShowInlineAi and setEditorCursor update cleanly", () => {
+    setShowInlineAi(true);
+    expect(showInlineAi()).toBe(true);
+    setEditorCursor({
+      line: 12,
+      column: 8,
+      selectedText: "foo()",
+      startLine: 12,
+      endLine: 12,
+      selectionChars: 5,
+    });
+    expect(editorCursor().line).toBe(12);
+    expect(editorCursor().selectionChars).toBe(5);
   });
 });

@@ -24,6 +24,16 @@ const [agentStatus, setAgentStatus] = createSignal("");
 const [agentTabs, setAgentTabs] = createStore<AgentTab[]>([]);
 const [activeAgentTab, setActiveAgentTab] = createSignal("default");
 const [queuedMessages, setQueuedMessages] = createSignal<string[]>([]);
+const [pendingAgentDispatch, setPendingAgentDispatch] = createSignal<{
+  text: string;
+  context?: AgentContext;
+  autoSend?: boolean;
+  ts: number;
+} | null>(null);
+
+function dispatchToAgent(text: string, context?: AgentContext, autoSend = true) {
+  setPendingAgentDispatch({ text, context, autoSend, ts: Date.now() });
+}
 let tabCounter = 0;
 
 let unlisteners: UnlistenFn[] = [];
@@ -794,4 +804,7 @@ export {
   restoreAgentHistory,
   clearAgentState,
   queuedMessages,
+  pendingAgentDispatch,
+  setPendingAgentDispatch,
+  dispatchToAgent,
 };

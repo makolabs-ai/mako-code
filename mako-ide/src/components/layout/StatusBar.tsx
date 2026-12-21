@@ -8,7 +8,9 @@ import {
   toggleTerminal,
   editorVisible,
   toggleEditor,
+  editorCursor,
 } from "../../stores/uiStore";
+import { settings, updateSettings } from "../../stores/settingsStore";
 import {
   indexStatus,
   indexProgress,
@@ -415,6 +417,57 @@ const StatusBar: Component<{ onShowAbout?: () => void }> = (_props) => {
             </Show>
           );
         })()}
+
+        <Show when={activeFile() && !activeFile()?.isBrowser}>
+          <span
+            class="statusbar-cursor"
+            style={{
+              color: "var(--text-secondary)",
+              "font-size": "10.5px",
+              "font-family": "var(--font-mono, monospace)",
+            }}
+            title="Cursor line and column"
+          >
+            Ln {editorCursor().line}, Col {editorCursor().column}
+            {editorCursor().selectionChars > 0 ? ` (${editorCursor().selectionChars} sel)` : ""}
+          </span>
+
+          <button
+            class="statusbar-filemeta rounded px-1.5 py-0.5 transition-colors"
+            style={{
+              background: settings().wordWrap === "on"
+                ? "color-mix(in srgb, var(--accent-primary) 16%, transparent)"
+                : "transparent",
+              color: settings().wordWrap === "on" ? "var(--accent-primary)" : "var(--text-muted)",
+              border: "none",
+              cursor: "pointer",
+              "font-size": "10px",
+              "font-family": "var(--font-mono, monospace)",
+            }}
+            onClick={() => updateSettings({ wordWrap: settings().wordWrap === "on" ? "off" : "on" })}
+            title="Toggle Word Wrap"
+          >
+            Wrap:{settings().wordWrap === "on" ? "On" : "Off"}
+          </button>
+
+          <button
+            class="statusbar-filemeta rounded px-1.5 py-0.5 transition-colors"
+            style={{
+              background: settings().inlineAiEnabled
+                ? "color-mix(in srgb, var(--accent-green) 14%, transparent)"
+                : "transparent",
+              color: settings().inlineAiEnabled ? "var(--accent-green)" : "var(--text-muted)",
+              border: "none",
+              cursor: "pointer",
+              "font-size": "10px",
+              "font-family": "var(--font-mono, monospace)",
+            }}
+            onClick={() => updateSettings({ inlineAiEnabled: !settings().inlineAiEnabled })}
+            title="Toggle Inline AI Ghost Text completions"
+          >
+            FIM:{settings().inlineAiEnabled ? "On" : "Off"}
+          </button>
+        </Show>
 
         <Show when={language() || activeFile()}>
           <span

@@ -53,6 +53,12 @@ const [expandedDirs, setExpandedDirs] = createStore<Record<string, boolean>>({})
 // Open files and tabs
 const [openFiles, setOpenFiles] = createStore<OpenFile[]>([]);
 const [activeFilePath, setActiveFilePath] = createSignal<string | null>(null);
+const [pendingReveal, setPendingReveal] = createSignal<{
+  path: string;
+  line: number;
+  column?: number;
+  ts: number;
+} | null>(null);
 
 // File watcher listener
 let unlistenFileChanged: UnlistenFn | undefined;
@@ -295,6 +301,11 @@ async function openFile(path: string) {
   } catch (e) {
     console.error("Failed to open file:", e);
   }
+}
+
+async function openFileAtLine(path: string, line: number, column = 1) {
+  await openFile(path);
+  setPendingReveal({ path, line: Math.max(1, line), column: Math.max(1, column), ts: Date.now() });
 }
 
 function closeFile(path: string) {
@@ -556,6 +567,9 @@ export {
   toggleDir,
   isDirExpanded,
   openFile,
+  openFileAtLine,
+  pendingReveal,
+  setPendingReveal,
   openBrowser,
   closeFile,
   updateFileContent,

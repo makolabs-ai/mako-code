@@ -5,11 +5,18 @@ import StatusBar from "./components/layout/StatusBar";
 import RightSidebar from "./components/layout/RightSidebar";
 import AboutModal from "./components/layout/AboutModal";
 import ToastContainer from "./components/layout/ToastContainer";
+import CommandPalette from "./components/layout/CommandPalette";
 import { ResizeHandle } from "./components/ui";
-import { terminalHeight, setTerminalHeight, terminalVisible, sidebarVisible, sidebarWidth, setSidebarWidth, agentWidth, setAgentWidth, agentVisible, setAgentVisible, editorVisible, applyTheme, setUiFontSize, toggleTerminal, toggleSidebar, viewMode, setShowCommandPalette, clampPanelWidth } from "./stores/uiStore";
+import {
+  terminalHeight, setTerminalHeight, terminalVisible, sidebarVisible,
+  sidebarWidth, setSidebarWidth, agentWidth, setAgentWidth, agentVisible,
+  setAgentVisible, editorVisible, applyTheme, setUiFontSize, toggleTerminal,
+  toggleSidebar, viewMode, openCommandPalette,
+  clampPanelWidth, showPanel, setSidebarTab, setShowInlineAi, toggleZenMode,
+} from "./stores/uiStore";
 import { loadSettings, settings } from "./stores/settingsStore";
 import { registerKeybinding, initKeybindings } from "./lib/keybindings";
-import { saveActiveFile, projectRoot, openProject, openBrowser, togglePreview } from "./stores/fileStore";
+import { saveActiveFile, projectRoot, openProject, openBrowser, togglePreview, activeFile } from "./stores/fileStore";
 import { initGit } from "./stores/gitStore";
 import { configureMonaco } from "./lib/monaco-setup";
 import { loadGoogleFont, applyUiFont } from "./lib/fonts";
@@ -202,10 +209,25 @@ function handleSidebarResize(e: MouseEvent) {
     registerKeybinding("s", ["ctrl"], saveActiveFile, "Save file");
     registerKeybinding("`", ["ctrl"], toggleTerminal, "Toggle terminal");
     registerKeybinding("`", ["ctrl", "shift"], () => createTerminalTab(), "New terminal");
-    registerKeybinding("k", ["meta"], () => terminalRef?.clearTerminal(), "Clear terminal");
+    registerKeybinding("k", ["meta"], () => {
+      const activeEl = document.activeElement;
+      if (activeEl && activeEl.closest(".xterm")) {
+        terminalRef?.clearTerminal();
+      } else if (activeFile() && !activeFile()?.isBrowser && !activeFile()?.isDiff) {
+        setShowInlineAi(true);
+      } else {
+        terminalRef?.clearTerminal();
+      }
+    }, "Inline AI Edit / Clear terminal");
     registerKeybinding("b", ["ctrl"], toggleSidebar, "Toggle sidebar");
-    registerKeybinding("p", ["ctrl", "shift"], () => setShowCommandPalette(true), "Command palette");
+    registerKeybinding("p", ["ctrl"], () => openCommandPalette("files"), "Quick Open files");
+    registerKeybinding("p", ["ctrl", "shift"], () => openCommandPalette("commands"), "Command palette");
+    registerKeybinding("f", ["ctrl", "shift"], () => {
+      showPanel("files");
+      setSidebarTab("search");
+    }, "Search in workspace");
     registerKeybinding("v", ["ctrl", "shift"], togglePreview, "Toggle markdown preview");
+    registerKeybinding("\\", ["ctrl", "shift"], toggleZenMode, "Toggle Zen Focus Mode");
 
     initKeybindings();
 
@@ -242,7 +264,18 @@ function handleSidebarResize(e: MouseEvent) {
           {/* Editor Panel (center) */}
           <Show when={editorVisible()}>
             <div class="flex-1 min-w-0 min-h-0">
-              <EditorArea />
+              <EditorArea
+                onOpenFolder={handleOpenFolder}
+                onCloneRepo={handleCloneRepo}
+                onOpenRecent={async (path) => {
+                  await openProject(path);
+                  if (terminalRef) {
+                    terminalRef.sendCommand(`cd ${JSON.stringify(path)}\n`);
+                  }
+                  await initGit();
+                  setAgentVisible(true);
+                }}
+              />
             </div>
           </Show>
 
@@ -331,6 +364,13 @@ function handleSidebarResize(e: MouseEvent) {
           <CloneRepoModal onClose={() => setShowClone(false)} onDone={handleCloneDone} />
         </Suspense>
       </Show>
+
+      {/* Command Palette / Quick Open */}
+      <CommandPalette
+        onOpenFolder={handleOpenFolder}
+        onCloneRepo={handleCloneRepo}
+        onShowAbout={() => setShowAbout(true)}
+      />
 
       {/* Toasts */}
       <ToastContainer />

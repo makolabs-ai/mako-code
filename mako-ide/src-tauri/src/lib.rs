@@ -158,6 +158,8 @@ pub fn run() {
             commands::agent::agent_chat,
             commands::agent::agent_stop,
             commands::agent::agent_approve_command,
+            commands::agent::agent_revert_file,
+            commands::agent::agent_revert_all,
             commands::agent::agent_clear_todos,
             commands::agent::agent_clear_conversation,
             commands::indexer::index_build,

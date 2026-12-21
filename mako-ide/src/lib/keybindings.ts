@@ -9,16 +9,30 @@ interface Keybinding {
 
 const bindings: Keybinding[] = [];
 
+let initialized = false;
+
 export function registerKeybinding(
   key: string,
   mod: ("ctrl" | "meta" | "shift" | "alt")[],
   handler: KeyHandler,
   description: string
 ) {
-  bindings.push({ key: key.toLowerCase(), mod, handler, description });
+  const normKey = key.toLowerCase();
+  const normMod = [...mod].sort().join("+");
+  const idx = bindings.findIndex(
+    (b) => b.key === normKey && [...b.mod].sort().join("+") === normMod
+  );
+  const entry = { key: normKey, mod, handler, description };
+  if (idx !== -1) {
+    bindings[idx] = entry;
+  } else {
+    bindings.push(entry);
+  }
 }
 
 export function initKeybindings() {
+  if (initialized) return;
+  initialized = true;
   document.addEventListener("keydown", (e) => {
     const isMac = navigator.platform.includes("Mac");
 

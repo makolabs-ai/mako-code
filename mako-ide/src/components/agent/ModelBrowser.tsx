@@ -218,14 +218,23 @@ const ModelBrowser: Component<ModelBrowserProps> = (props) => {
             </For>
             <button
               type="button"
-              class="w-full text-left px-3 py-2 text-sm hover:bg-gray-700 transition-colors border-t border-gray-600"
-              style={{ color: "var(--text-muted)", "border-top": "1px solid var(--border-muted)", "margin-top": "8px", cursor: "pointer" }}
+              class="w-full text-left px-3 py-2 text-xs rounded-lg transition-colors"
+              style={{
+                color: "var(--text-muted)",
+                "border-top": "1px solid var(--border-muted)",
+                "border-left": "none",
+                "border-right": "none",
+                "border-bottom": "none",
+                "margin-top": "8px",
+                cursor: "pointer",
+                background: "transparent",
+              }}
               onMouseEnter={(e) => (e.currentTarget as HTMLElement).style.background = "var(--bg-hover)"}
               onMouseLeave={(e) => (e.currentTarget as HTMLElement).style.background = "transparent"}
               onClick={props.loadOllamaModels}
               disabled={props.loadingOllamaModels()}
             >
-              🔄 Refresh Models
+              Refresh Models
             </button>
           </Show>
         </Show>

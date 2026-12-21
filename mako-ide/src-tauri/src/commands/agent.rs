@@ -11,8 +11,23 @@ use crate::commands::git::get_git_context;
 static AGENT_SESSIONS: std::sync::LazyLock<Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
 
-// Pending command approvals: session_id -> oneshot sender with bool (true=approved)
-static COMMAND_APPROVALS: std::sync::LazyLock<Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>>> =
+#[derive(Clone, Debug)]
+struct CommandApproval {
+    approved: bool,
+    always_allow: bool,
+}
+
+// Pending command approvals: session_id -> oneshot sender
+static COMMAND_APPROVALS: std::sync::LazyLock<Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<CommandApproval>>>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
+
+// Per-conversation auto-approved command prefixes (e.g. "cargo", "npm", "git")
+static CONV_APPROVED_PREFIXES: std::sync::LazyLock<Arc<Mutex<HashMap<String, HashSet<String>>>>> =
+    std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
+
+// Per-conversation pre-edit file snapshots for 1-click Revert:
+// conversation_id -> (canonical_path -> Option<original_content>; None means file did not exist before agent created it)
+static CONV_CHECKPOINTS: std::sync::LazyLock<Arc<Mutex<HashMap<String, HashMap<PathBuf, Option<String>>>>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
 
 // session_id (transient, one per `agent_chat` invocation) -> conversation_id
@@ -91,17 +106,110 @@ fn evict_one_if_full<V>(map: &mut HashMap<String, V>, keep: &str) {
     }
 }
 
-/// Frontend calls this to approve or deny a pending run_command
+/// Frontend calls this to approve or deny a pending run_command.
+/// If `always_allow` is true, the command's leading binary/prefix is remembered
+/// for the rest of this conversation.
 #[tauri::command]
-pub async fn agent_approve_command(session_id: String, approved: bool) -> Result<(), String> {
+pub async fn agent_approve_command(
+    session_id: String,
+    approved: bool,
+    always_allow: Option<bool>,
+) -> Result<(), String> {
     let tx = {
         let mut map = COMMAND_APPROVALS.lock().map_err(|e| e.to_string())?;
         map.remove(&session_id)
     };
     if let Some(tx) = tx {
-        let _ = tx.send(approved);
+        let _ = tx.send(CommandApproval {
+            approved,
+            always_allow: always_allow.unwrap_or(false),
+        });
     }
     Ok(())
+}
+
+/// Revert a single file touched by the agent in this conversation back to its
+/// pre-edit checkpoint (or delete it if the agent created it).
+#[tauri::command]
+pub async fn agent_revert_file(
+    window: tauri::Window,
+    conversation_id: String,
+    path: String,
+) -> Result<String, String> {
+    let key = scoped_conversation_id(window.label(), Some(&conversation_id));
+    let target = PathBuf::from(&path);
+    let canonical = std::fs::canonicalize(&target).unwrap_or(target);
+
+    let snapshot = {
+        let mut map = CONV_CHECKPOINTS.lock().map_err(|e| e.to_string())?;
+        map.get_mut(&key).and_then(|files| files.remove(&canonical))
+    };
+
+    match snapshot {
+        Some(Some(original)) => {
+            tokio::fs::write(&canonical, original)
+                .await
+                .map_err(|e| format!("Failed to restore '{}': {}", canonical.display(), e))?;
+            let _ = window.emit(
+                "file-changed",
+                json!({ "path": canonical.to_string_lossy(), "kind": "modify" }),
+            );
+            Ok(format!("Reverted {}", canonical.display()))
+        }
+        Some(None) => {
+            if canonical.exists() {
+                tokio::fs::remove_file(&canonical)
+                    .await
+                    .map_err(|e| format!("Failed to remove '{}': {}", canonical.display(), e))?;
+            }
+            let _ = window.emit(
+                "file-changed",
+                json!({ "path": canonical.to_string_lossy(), "kind": "modify" }),
+            );
+            Ok(format!("Removed newly created file {}", canonical.display()))
+        }
+        None => Err("No checkpoint found for this file in the current session.".to_string()),
+    }
+}
+
+/// Revert all files touched by the agent in this conversation.
+#[tauri::command]
+pub async fn agent_revert_all(
+    window: tauri::Window,
+    conversation_id: String,
+) -> Result<usize, String> {
+    let key = scoped_conversation_id(window.label(), Some(&conversation_id));
+    let entries: Vec<(PathBuf, Option<String>)> = {
+        let mut map = CONV_CHECKPOINTS.lock().map_err(|e| e.to_string())?;
+        map.remove(&key)
+            .map(|m| m.into_iter().collect())
+            .unwrap_or_default()
+    };
+
+    let mut count = 0usize;
+    for (path, original) in entries {
+        match original {
+            Some(content) => {
+                if tokio::fs::write(&path, content).await.is_ok() {
+                    count += 1;
+                    let _ = window.emit(
+                        "file-changed",
+                        json!({ "path": path.to_string_lossy(), "kind": "modify" }),
+                    );
+                }
+            }
+            None => {
+                if !path.exists() || tokio::fs::remove_file(&path).await.is_ok() {
+                    count += 1;
+                    let _ = window.emit(
+                        "file-changed",
+                        json!({ "path": path.to_string_lossy(), "kind": "modify" }),
+                    );
+                }
+            }
+        }
+    }
+    Ok(count)
 }
 
 /// Kill all active agent sessions (called on window close)
@@ -119,6 +227,12 @@ pub fn kill_all_agent_sessions() {
     }
     if let Ok(mut todos) = CONV_TODOS.lock() {
         todos.clear();
+    }
+    if let Ok(mut cps) = CONV_CHECKPOINTS.lock() {
+        cps.clear();
+    }
+    if let Ok(mut prefs) = CONV_APPROVED_PREFIXES.lock() {
+        prefs.clear();
     }
 }
 
@@ -161,7 +275,120 @@ pub fn agent_clear_conversation(
     if let Ok(mut todos) = CONV_TODOS.lock() {
         todos.remove(&key);
     }
+    if let Ok(mut cps) = CONV_CHECKPOINTS.lock() {
+        cps.remove(&key);
+    }
+    if let Ok(mut prefs) = CONV_APPROVED_PREFIXES.lock() {
+        prefs.remove(&key);
+    }
     Ok(())
+}
+
+/// Record the original content of a file before the agent modifies it for the
+/// first time in this conversation (idempotent — preserves the initial pre-agent state).
+fn record_checkpoint(session_id: Option<&str>, path: &Path, existing_content: Option<String>) {
+    let Some(sid) = session_id else { return };
+    let conv = conv_for_session(sid);
+    if let Ok(mut map) = CONV_CHECKPOINTS.lock() {
+        evict_one_if_full(&mut map, &conv);
+        let files = map.entry(conv).or_insert_with(HashMap::new);
+        files.entry(path.to_path_buf()).or_insert(existing_content);
+    }
+}
+
+/// Extract a stable command prefix (e.g. "cargo test", "npm", "git status") for
+/// session-scoped "Always Allow" permissions.
+fn command_prefix(cmd: &str) -> String {
+    let trimmed = cmd.trim();
+    let mut parts = trimmed.split_whitespace();
+    let first = parts.next().unwrap_or("");
+    let second = parts.next();
+    match (first, second) {
+        ("git" | "cargo" | "npm" | "npx" | "pnpm" | "yarn" | "bun" | "pytest" | "go" | "python" | "python3", Some(sub))
+            if !sub.starts_with('-') =>
+        {
+            format!("{} {}", first, sub)
+        }
+        _ => first.to_string(),
+    }
+}
+
+/// Returns true if a shell command is a strictly read-only inspection command
+/// without shell chaining, redirection, or subshells.
+fn is_safe_readonly_command(cmd: &str) -> bool {
+    let t = cmd.trim();
+    if t.is_empty()
+        || t.contains(';')
+        || t.contains("&&")
+        || t.contains("||")
+        || t.contains('|')
+        || t.contains('>')
+        || t.contains('<')
+        || t.contains('`')
+        || t.contains("$(")
+    {
+        return false;
+    }
+    let parts: Vec<&str> = t.split_whitespace().collect();
+    match parts.as_slice() {
+        ["ls" | "pwd" | "which" | "whoami" | "uname" | "wc" | "cat" | "head" | "tail" | "rg" | "grep", ..] => true,
+        ["git", "status" | "diff" | "log" | "branch" | "show" | "rev-parse", ..] => true,
+        ["cargo", "check" | "test" | "metadata" | "tree", ..] => true,
+        ["node" | "rustc" | "cargo" | "npm" | "tsc", "--version" | "-v" | "-V"] => true,
+        _ => false,
+    }
+}
+
+fn is_command_auto_approved(session_id: &str, cmd: &str) -> bool {
+    if is_safe_readonly_command(cmd) {
+        return true;
+    }
+    let conv = conv_for_session(session_id);
+    let prefix = command_prefix(cmd);
+    if prefix.is_empty() {
+        return false;
+    }
+    CONV_APPROVED_PREFIXES
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&conv).map(|set| set.contains(&prefix) || set.contains("*")))
+        .unwrap_or(false)
+}
+
+fn remember_approved_command(session_id: &str, cmd: &str) {
+    let conv = conv_for_session(session_id);
+    let prefix = command_prefix(cmd);
+    if prefix.is_empty() {
+        return;
+    }
+    if let Ok(mut m) = CONV_APPROVED_PREFIXES.lock() {
+        evict_one_if_full(&mut m, &conv);
+        m.entry(conv).or_insert_with(HashSet::new).insert(prefix);
+    }
+}
+
+/// Safe UTF-8 head slice (never panics on multi-byte char boundaries).
+fn truncate_utf8_head(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Safe UTF-8 tail slice (never panics on multi-byte char boundaries).
+fn truncate_utf8_tail(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut start = s.len().saturating_sub(max_bytes);
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    &s[start..]
 }
 
 fn track_file_read(session_id: Option<&str>, path: &Path) {
@@ -296,14 +523,15 @@ fn tool_definitions() -> Vec<serde_json::Value> {
             "type": "function",
             "function": {
                 "name": "run_command",
-                "description": "Run a shell command and return its output. Use this mainly for build, test, lint, git, or validation tasks. Prefer read/search/list tools over shell commands for basic exploration. Requires user approval before execution.",
+                "description": "Run a shell command and return its output. Use this mainly for build, test, lint, git, or validation tasks. Prefer read/search/list tools over shell commands for basic exploration. Safe read-only commands auto-run; mutating commands require user approval.",
                 "strict": true,
                 "parameters": {
                     "type": "object",
                     "additionalProperties": false,
                     "properties": {
                         "command": { "type": "string", "description": "Shell command to execute." },
-                        "working_dir": { "type": "string", "description": "Working directory for the command. Must stay inside the workspace if provided." }
+                        "working_dir": { "type": "string", "description": "Working directory for the command. Must stay inside the workspace if provided." },
+                        "timeout_secs": { "type": ["integer", "null"], "description": "Timeout in seconds (default 120, max 300)." }
                     },
                     "required": ["command"]
                 }
@@ -384,6 +612,23 @@ fn tool_definitions() -> Vec<serde_json::Value> {
                     "additionalProperties": false,
                     "properties": {},
                     "required": []
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "delegate_explore",
+                "description": "Delegate a broad codebase exploration or research question to an isolated read-only subagent. Use this when investigating unfamiliar modules, tracing data flow across many files, or gathering context without polluting the main conversation window. Returns a concise findings report.",
+                "strict": true,
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "question": { "type": "string", "description": "Specific research or exploration question for the subagent to answer." },
+                        "focus_dir": { "type": ["string", "null"], "description": "Optional subdirectory inside the workspace to focus exploration on." }
+                    },
+                    "required": ["question"]
                 }
             }
         }),
@@ -639,7 +884,7 @@ async fn execute_tool(
                     };
 
                     let value = if numbered.len() > 60000 {
-                        format!("{}{}\n\n... (truncated, {} total lines)", header, &numbered[..60000], total_lines)
+                        format!("{}{}\n\n... (truncated, {} total lines)", header, truncate_utf8_head(&numbered, 60000), total_lines)
                     } else {
                         format!("{}{}", header, numbered)
                     };
@@ -677,15 +922,19 @@ async fn execute_tool(
                     true,
                 );
             }
-            let old_line_count = if existed {
-                tokio::fs::read_to_string(&full_path)
-                    .await
-                    .map(|c| c.lines().count())
-                    .unwrap_or(0)
+            let existing_content = if existed {
+                tokio::fs::read_to_string(&full_path).await.ok()
             } else {
-                0
+                None
             };
+            let old_line_count = existing_content
+                .as_ref()
+                .map(|c| c.lines().count())
+                .unwrap_or(0);
             let new_line_count = content.lines().count();
+
+            // Record pre-edit checkpoint before writing
+            record_checkpoint(session_id, &full_path, existing_content);
 
             match tokio::fs::write(&full_path, content).await {
                 Ok(()) => {
@@ -808,6 +1057,8 @@ async fn execute_tool(
                     } else {
                         content.replacen(&actual_old_string, new_string, 1)
                     };
+                    // Record pre-edit checkpoint before writing
+                    record_checkpoint(session_id, &full_path, Some(content.clone()));
                     match tokio::fs::write(&full_path, &new_content).await {
                         Ok(()) => {
                             json!({
@@ -922,17 +1173,32 @@ async fn execute_tool(
                 Err(e) => return tool_error("PATH_OUTSIDE_WORKSPACE", e, false),
             };
 
+            let timeout_secs = args
+                .get("timeout_secs")
+                .and_then(|v| v.as_u64())
+                .map(|s| s.clamp(5, 300))
+                .unwrap_or(120);
+
             // Use login shell to inherit user's PATH (NVM, Homebrew, etc.)
             // This sources .zprofile/.bash_profile before running the command.
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+            let child = match tokio::process::Command::new(&shell)
+                .arg("-l")
+                .arg("-c")
+                .arg(command)
+                .current_dir(&safe_working_dir)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(e) => return tool_error("COMMAND_FAILED", format!("Error spawning command: {}", e), true),
+            };
+
             let output = tokio::time::timeout(
-                std::time::Duration::from_secs(30),
-                tokio::process::Command::new(&shell)
-                    .arg("-l")
-                    .arg("-c")
-                    .arg(command)
-                    .current_dir(&safe_working_dir)
-                    .output()
+                std::time::Duration::from_secs(timeout_secs),
+                child.wait_with_output(),
             ).await;
 
             match output {
@@ -953,12 +1219,17 @@ async fn execute_tool(
                         result = format!("Command completed with exit code {}", out.status.code().unwrap_or(-1));
                     }
                     if result.len() > 20000 {
-                        result = format!("{}\n\n... (truncated, {} total bytes)", &result[..20000], result.len());
+                        let total_bytes = result.len();
+                        result = format!("{}\n\n... (truncated, {} total bytes)", truncate_utf8_head(&result, 20000), total_bytes);
                     }
                     tool_success(json!(result))
                 }
                 Ok(Err(e)) => tool_error("COMMAND_FAILED", format!("Error running command: {}", e), true),
-                Err(_) => tool_error("COMMAND_TIMEOUT", "Error: command timed out after 30 seconds", true),
+                Err(_) => tool_error(
+                    "COMMAND_TIMEOUT",
+                    format!("Error: command timed out after {} seconds (pass timeout_secs up to 300 for longer builds/tests)", timeout_secs),
+                    true,
+                ),
             }
         }
         "find_file" => {
@@ -1152,15 +1423,30 @@ fn canonicalize_for_write(path: &Path) -> Result<PathBuf, String> {
         return canonicalize_existing_path(path);
     }
 
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Path '{}' has no parent directory", path.display()))?;
-    let canonical_parent = std::fs::canonicalize(parent)
-        .map_err(|e| format!("Failed to resolve parent directory '{}': {}", parent.display(), e))?;
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| format!("Invalid file path '{}'", path.display()))?;
-    Ok(canonical_parent.join(file_name))
+    // Walk up to the nearest existing ancestor so creating files in new nested
+    // subdirectories (e.g. `src/new_dir/sub/file.ts`) succeeds while still
+    // strictly validating workspace containment.
+    let mut missing_segments: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = path;
+    while !cursor.exists() {
+        let name = cursor
+            .file_name()
+            .ok_or_else(|| format!("Invalid file path '{}'", path.display()))?;
+        if name == ".." {
+            return Err(format!("Invalid path traversal in '{}'", path.display()));
+        }
+        missing_segments.push(name.to_os_string());
+        cursor = cursor
+            .parent()
+            .ok_or_else(|| format!("Path '{}' has no existing ancestor", path.display()))?;
+    }
+
+    let mut canonical = std::fs::canonicalize(cursor)
+        .map_err(|e| format!("Failed to resolve ancestor '{}': {}", cursor.display(), e))?;
+    for seg in missing_segments.into_iter().rev() {
+        canonical.push(seg);
+    }
+    Ok(canonical)
 }
 
 fn ensure_path_in_workspace(path: &str, workspace_dir: &str, for_write: bool) -> Result<PathBuf, String> {
@@ -1199,11 +1485,12 @@ fn validate_tool_args(name: &str, args: &serde_json::Value) -> Result<(), String
         "edit_file" => &["path", "old_string", "new_string", "replace_all"],
         "list_files" => &["path"],
         "search" => &["query", "path"],
-        "run_command" => &["command", "working_dir"],
+        "run_command" => &["command", "working_dir", "timeout_secs"],
         "find_file" => &["name", "dir"],
         "find_symbol" => &["name", "limit"],
         "todo_write" => &["todos", "merge"],
         "todo_read" => &[],
+        "delegate_explore" => &["question", "focus_dir"],
         "submit" => &["summary"],
         _ => return Err(format!("Unknown tool: {}", name)),
     };
@@ -1260,8 +1547,22 @@ fn validate_tool_args(name: &str, args: &serde_json::Value) -> Result<(), String
         "run_command" => {
             require_string("command")?;
             if let Some(v) = obj.get("working_dir") {
-                if !v.is_string() {
+                if !v.is_string() && !v.is_null() {
                     return Err("Field 'working_dir' must be a string".to_string());
+                }
+            }
+            if let Some(v) = obj.get("timeout_secs") {
+                if !v.is_null() && !v.is_u64() && !v.is_i64() {
+                    return Err("Field 'timeout_secs' must be an integer or null".to_string());
+                }
+            }
+            Ok(())
+        }
+        "delegate_explore" => {
+            require_string("question")?;
+            if let Some(v) = obj.get("focus_dir") {
+                if !v.is_string() && !v.is_null() {
+                    return Err("Field 'focus_dir' must be a string or null".to_string());
                 }
             }
             Ok(())
@@ -1349,41 +1650,102 @@ fn tool_success(result: serde_json::Value) -> String {
 }
 
 /// Estimate token count for the conversation (~4 chars per token).
-fn estimate_conversation_tokens(conversation: &[serde_json::Value]) -> usize {
-    conversation
-        .iter()
-        .map(|msg| {
-            let mut chars: usize = 0;
-            if let Some(c) = msg.get("content").and_then(|v| v.as_str()) {
-                chars += c.len();
-            }
-            if let Some(tcs) = msg.get("tool_calls").and_then(|v| v.as_array()) {
-                for tc in tcs {
-                    if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
-                        chars += args.len();
-                    }
+/// Handles string content, array/multimodal content (cached system blocks +
+/// vision images), and assistant tool_calls arguments.
+fn estimate_message_tokens(msg: &serde_json::Value) -> usize {
+    let mut chars: usize = 0;
+    let mut extra_tokens: usize = 0;
+
+    if let Some(content) = msg.get("content") {
+        if let Some(s) = content.as_str() {
+            chars += s.len();
+        } else if let Some(arr) = content.as_array() {
+            for part in arr {
+                if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
+                    chars += t.len();
+                } else if part.get("type").and_then(|v| v.as_str()) == Some("image_url") {
+                    // Vision images typically cost ~800-1200 tokens
+                    extra_tokens += 1000;
                 }
             }
-            chars += 20;
-            chars / 4
-        })
-        .sum()
+        }
+    }
+
+    if let Some(tcs) = msg.get("tool_calls").and_then(|v| v.as_array()) {
+        for tc in tcs {
+            if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
+                chars += args.len();
+            }
+        }
+    }
+
+    ((chars + 20) / 4) + extra_tokens
 }
 
-/// Claude Code-style tiered context compaction.
+fn estimate_conversation_tokens(conversation: &[serde_json::Value]) -> usize {
+    conversation.iter().map(estimate_message_tokens).sum()
+}
+
+/// Count leading system messages (static prompt + runtime_context + attached files)
+/// so compaction never drops mode constraints, git state, or attached files.
+fn leading_system_count(conversation: &[serde_json::Value]) -> usize {
+    conversation
+        .iter()
+        .take_while(|m| m.get("role").and_then(|v| v.as_str()) == Some("system"))
+        .count()
+        .max(1)
+        .min(conversation.len())
+}
+
+/// Stage 1 (OpenCode-style pruning): walk backward protecting the most recent
+/// `protect_tokens` of tool outputs, and prune older bulky tool outputs while
+/// preserving `todo_write` / `todo_read` state.
+fn prune_old_tool_outputs(conversation: &mut [serde_json::Value], protect_tokens: usize) -> usize {
+    let mut protected_budget = 0usize;
+    let mut pruned_count = 0usize;
+
+    for msg in conversation.iter_mut().rev() {
+        if msg.get("role").and_then(|v| v.as_str()) != Some("tool") {
+            continue;
+        }
+        let content = msg.get("content").and_then(|v| v.as_str()).unwrap_or("");
+        // Preserve compact todo payloads so the model keeps track of tasks
+        if content.contains("\"todos\"") && content.len() < 4000 {
+            continue;
+        }
+        let tok = (content.len() + 20) / 4;
+        if protected_budget + tok <= protect_tokens {
+            protected_budget += tok;
+            continue;
+        }
+        if content.len() > 240 {
+            msg["content"] = serde_json::Value::String("[pruned — older tool output cleared to save context]".into());
+            pruned_count += 1;
+        }
+    }
+    pruned_count
+}
+
+/// Claude Code / OpenCode-style tiered context compaction (deterministic fallback).
 ///
-/// 1. Truncate large tool results (>2000 chars) to first/last 30 lines
-/// 2. Stub old tool results (beyond recent 8 messages) to "[compacted]"
-/// 3. Drop old conversation turns, keeping system prompt + recent 8 messages
+/// 1. Prune older tool results beyond recent ~30k-token budget
+/// 2. Truncate any remaining oversized tool results (>2000 chars) to head/tail 30 lines
+/// 3. Drop old turns, preserving ALL leading system messages + recent 8 messages,
+///    walking backward past any leading `role: "tool"` messages so tool calls are never orphaned.
 fn compact_conversation(conversation: &mut Vec<serde_json::Value>, target_tokens: usize) {
-    // Keep the 8 most recent conversation entries intact.
     const KEEP_RECENT: usize = 8;
 
     if estimate_conversation_tokens(conversation) < target_tokens || conversation.len() < KEEP_RECENT {
         return;
     }
 
-    // Tier 1: Truncate large tool results
+    // Tier 1: Sliding-window prune of older tool outputs
+    prune_old_tool_outputs(conversation, 30_000);
+    if estimate_conversation_tokens(conversation) < target_tokens {
+        return;
+    }
+
+    // Tier 2: Truncate remaining large tool results
     for msg in conversation.iter_mut() {
         if msg.get("role").and_then(|v| v.as_str()) != Some("tool") {
             continue;
@@ -1411,36 +1773,8 @@ fn compact_conversation(conversation: &mut Vec<serde_json::Value>, target_tokens
         return;
     }
 
-    // Tier 2: Stub old tool results (keep recent KEEP_RECENT messages intact)
-    let recent_start = conversation.len().saturating_sub(KEEP_RECENT);
-    for (i, msg) in conversation.iter_mut().enumerate() {
-        if i >= recent_start {
-            break;
-        }
-        if msg.get("role").and_then(|v| v.as_str()) != Some("tool") {
-            continue;
-        }
-        let content = msg.get("content").and_then(|v| v.as_str()).unwrap_or("");
-        if content.len() > 200 {
-            msg["content"] = serde_json::Value::String("[compacted — tool result omitted]".into());
-        }
-    }
-
-    if estimate_conversation_tokens(conversation) < target_tokens {
-        return;
-    }
-
-    // Tier 3: Drop old turns, keep system prompt (index 0) + recent KEEP_RECENT.
-    //
-    // Critical safety: the kept tail must NOT begin with a `role: "tool"`
-    // message whose paired `assistant` (with `tool_calls`) lives in the
-    // dropped range — OpenAI/Anthropic both reject the request with
-    // "tool message without preceding tool_calls" and the agent emits an
-    // empty reply. Walk `keep_end` backward past any leading tool messages
-    // until the kept tail starts on a clean turn boundary (user / assistant
-    // text / assistant-with-tool_calls). If the walk would shrink the tail
-    // below 4 entries, abort tier 3 — tiers 1 and 2 already trimmed enough.
-    let keep_start = 1;
+    // Tier 3: Drop old turns, keeping leading system messages + recent KEEP_RECENT
+    let keep_start = leading_system_count(conversation);
     let mut keep_end = conversation.len().saturating_sub(KEEP_RECENT);
     while keep_end > keep_start
         && conversation
@@ -1462,7 +1796,7 @@ fn compact_conversation(conversation: &mut Vec<serde_json::Value>, target_tokens
             continue;
         }
         let content = msg.get("content").and_then(|v| v.as_str()).unwrap_or("");
-        let preview: String = content.chars().take(150).collect();
+        let preview: String = content.chars().take(180).collect();
         if !preview.is_empty() {
             summary_parts.push(format!("[{}] {}...", role, preview));
         }
@@ -1481,6 +1815,416 @@ fn compact_conversation(conversation: &mut Vec<serde_json::Value>, target_tokens
         "content": summary,
     }));
     conversation.extend(tail);
+}
+
+/// Stage 2 (OpenCode-grade LLM Semantic Compaction):
+/// First prunes stale tool outputs; if context is still above `target_tokens`,
+/// calls the active model to produce a structured handoff summary (Goal,
+/// Completed & Files Modified, Key Decisions, Next Steps) for the dropped prefix,
+/// falling back cleanly to `compact_conversation` if the summarization request fails.
+async fn compact_conversation_with_llm(
+    conversation: &mut Vec<serde_json::Value>,
+    target_tokens: usize,
+    client: &reqwest::Client,
+    url: &str,
+    key: Option<&str>,
+    provider: &str,
+    model: &str,
+) {
+    const KEEP_RECENT: usize = 8;
+
+    // Stage 1: prune stale tool outputs first (zero API cost)
+    prune_old_tool_outputs(conversation, 30_000);
+    if estimate_conversation_tokens(conversation) < target_tokens {
+        return;
+    }
+
+    let keep_start = leading_system_count(conversation);
+    let mut keep_end = conversation.len().saturating_sub(KEEP_RECENT);
+    while keep_end > keep_start
+        && conversation
+            .get(keep_end)
+            .and_then(|m| m.get("role"))
+            .and_then(|v| v.as_str())
+            == Some("tool")
+    {
+        keep_end -= 1;
+    }
+
+    if keep_end <= keep_start || conversation.len().saturating_sub(keep_end) < 4 {
+        compact_conversation(conversation, target_tokens);
+        return;
+    }
+
+    // Build a condensed transcript of the slice to summarize
+    let mut transcript = String::new();
+    for msg in &conversation[keep_start..keep_end] {
+        let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("unknown");
+        if role == "tool" {
+            continue;
+        }
+        if let Some(c) = msg.get("content").and_then(|v| v.as_str()) {
+            if !c.trim().is_empty() {
+                transcript.push_str(&format!("[{}]: {}\n", role, truncate_utf8_head(c, 800)));
+            }
+        }
+        if let Some(tcs) = msg.get("tool_calls").and_then(|v| v.as_array()) {
+            for tc in tcs {
+                let name = tc.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("?");
+                let args = tc.pointer("/function/arguments").and_then(|v| v.as_str()).unwrap_or("");
+                transcript.push_str(&format!("[tool_call {}]: {}\n", name, truncate_utf8_head(args, 240)));
+            }
+        }
+        if transcript.len() > 24_000 {
+            break;
+        }
+    }
+
+    let summary_prompt = "Summarize the earlier coding session transcript below into a concise, high-signal handoff for continuing the work.\n\
+        Use these exact sections:\n\
+        ## Goal\n\
+        ## Completed & Files Modified\n\
+        ## Key Findings & Decisions\n\
+        ## Next Steps & Open Blockers\n\
+        Preserve exact file paths, symbol names, commands run, and constraints. Keep under 400 words.";
+
+    let body = json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": summary_prompt },
+            { "role": "user", "content": transcript }
+        ],
+        "stream": false,
+        "max_tokens": 900,
+    });
+
+    let mut req = client.post(url).header("Content-Type", "application/json");
+    if let Some(k) = key {
+        req = req.header("Authorization", format!("Bearer {}", k));
+    }
+    if provider == "openrouter" {
+        req = req
+            .header("HTTP-Referer", "https://clif.dev")
+            .header("X-Title", "ClifPad");
+    }
+
+    let llm_summary = match tokio::time::timeout(
+        std::time::Duration::from_secs(25),
+        req.json(&body).send(),
+    )
+    .await
+    {
+        Ok(Ok(resp)) if resp.status().is_success() => resp
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|v| {
+                v.pointer("/choices/0/message/content")
+                    .and_then(|c| c.as_str())
+                    .map(|s| s.trim().to_string())
+            })
+            .filter(|s| !s.is_empty()),
+        _ => None,
+    };
+
+    if let Some(summary_text) = llm_summary {
+        let dropped = keep_end - keep_start;
+        let tail: Vec<_> = conversation[keep_end..].to_vec();
+        conversation.truncate(keep_start);
+        conversation.push(json!({
+            "role": "system",
+            "content": format!("[Semantic context summary — {} earlier messages compacted]\n\n{}", dropped, summary_text),
+        }));
+        conversation.extend(tail);
+    } else {
+        compact_conversation(conversation, target_tokens);
+    }
+}
+
+/// Spill oversized tool outputs to `.clif/tool-output/<id>.txt` and return a
+/// UTF-8-safe head+tail preview with a pointer so the model can read the full
+/// output with `read_file` instead of losing it or re-running commands.
+fn cap_or_spill_tool_result(workspace_dir: &str, tool_call_id: &str, result: &str) -> String {
+    const MAX_RESULT_CHARS: usize = 12_000;
+    if result.len() <= MAX_RESULT_CHARS {
+        return result.to_string();
+    }
+
+    let head = truncate_utf8_head(result, MAX_RESULT_CHARS / 2);
+    let tail = truncate_utf8_tail(result, MAX_RESULT_CHARS / 2);
+
+    let safe_id: String = tool_call_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .take(48)
+        .collect();
+    let file_name = if safe_id.is_empty() {
+        format!("out_{}.txt", Uuid::new_v4())
+    } else {
+        format!("{}.txt", safe_id)
+    };
+
+    let spill_dir = Path::new(workspace_dir).join(".clif").join("tool-output");
+    let spill_note = if std::fs::create_dir_all(&spill_dir).is_ok() {
+        let spill_path = spill_dir.join(&file_name);
+        if std::fs::write(&spill_path, result).is_ok() {
+            format!(
+                "Full output ({} bytes) saved to .clif/tool-output/{} — use read_file with offset/limit to inspect.",
+                result.len(),
+                file_name
+            )
+        } else {
+            format!("{} bytes omitted — use read_file with offset for full content.", result.len() - MAX_RESULT_CHARS)
+        }
+    } else {
+        format!("{} bytes omitted — use read_file with offset for full content.", result.len() - MAX_RESULT_CHARS)
+    };
+
+    format!("{}\n\n[... {} ...]\n\n{}", head, spill_note, tail)
+}
+
+/// Filter tool definitions according to the active interaction mode so read-only
+/// modes (Ask / Plan) never advertise mutating tools to the model.
+fn filter_tools_for_mode(tools: Vec<serde_json::Value>, mode: AgentMode) -> Vec<serde_json::Value> {
+    if mode == AgentMode::Agent {
+        return tools;
+    }
+    const MUTATING: &[&str] = &["write_file", "edit_file", "run_command"];
+    tools
+        .into_iter()
+        .filter(|t| {
+            let name = t.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("");
+            !MUTATING.contains(&name)
+        })
+        .collect()
+}
+
+/// Detect repeating identical calls or A-B-A-B cycles ("doom loops").
+struct DoomLoopTracker {
+    recent: std::collections::VecDeque<String>,
+}
+
+impl DoomLoopTracker {
+    fn new() -> Self {
+        Self {
+            recent: std::collections::VecDeque::with_capacity(12),
+        }
+    }
+
+    fn record_and_check(&mut self, name: &str, args_str: &str) -> Option<String> {
+        let sig = format!("{}:{}", name, args_str.trim());
+        self.recent.push_back(sig.clone());
+        if self.recent.len() > 12 {
+            self.recent.pop_front();
+        }
+        let n = self.recent.len();
+        // Exact 3x repeat in a row
+        if n >= 3 && self.recent[n - 1] == self.recent[n - 2] && self.recent[n - 2] == self.recent[n - 3] {
+            return Some(format!(
+                "You called `{}` with identical arguments 3 times in a row. Stop repeating this call and either change your approach or explain what is blocking you.",
+                name
+            ));
+        }
+        // A-B-A-B cycle
+        if n >= 4
+            && self.recent[n - 1] == self.recent[n - 3]
+            && self.recent[n - 2] == self.recent[n - 4]
+            && self.recent[n - 1] != self.recent[n - 2]
+        {
+            return Some(format!(
+                "Detected an alternating A-B-A-B tool loop involving `{}`. Break the cycle by trying a different strategy or asking the user.",
+                name
+            ));
+        }
+        None
+    }
+}
+
+/// Send an LLM HTTP request with automatic exponential backoff retry on
+/// transient 429 / 502 / 503 / 529 status codes.
+async fn send_llm_request_with_retry(
+    client: &reqwest::Client,
+    url: &str,
+    key: Option<&str>,
+    provider: &str,
+    body: &serde_json::Value,
+    app: &tauri::AppHandle,
+    label: &str,
+) -> Result<reqwest::Response, String> {
+    let delays_ms = [1000u64, 2500, 5000];
+    let mut attempt = 0usize;
+
+    loop {
+        let mut req_builder = client.post(url).header("Content-Type", "application/json");
+        if let Some(k) = key {
+            req_builder = req_builder.header("Authorization", format!("Bearer {}", k));
+        }
+        if provider == "openrouter" {
+            req_builder = req_builder
+                .header("HTTP-Referer", "https://clif.dev")
+                .header("X-Title", "ClifPad");
+        }
+
+        match req_builder.json(body).send().await {
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                if matches!(code, 429 | 502 | 503 | 529) && attempt < delays_ms.len() {
+                    let wait = delays_ms[attempt];
+                    attempt += 1;
+                    let _ = app.emit_to(
+                        label,
+                        "agent_status",
+                        format!("Rate limited ({}) — retrying in {:.1}s...", code, wait as f64 / 1000.0),
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                    continue;
+                }
+                return Ok(resp);
+            }
+            Err(e) => {
+                if attempt < delays_ms.len() {
+                    let wait = delays_ms[attempt];
+                    attempt += 1;
+                    let _ = app.emit_to(
+                        label,
+                        "agent_status",
+                        format!("Network hiccup — retrying in {:.1}s...", wait as f64 / 1000.0),
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                    continue;
+                }
+                return Err(format!("Request failed: {}", e));
+            }
+        }
+    }
+}
+
+/// Isolated read-only Explore subagent (`delegate_explore` tool).
+/// Runs up to 12 turns on a clean context window with read-only tools only,
+/// returning a concise findings report to the primary agent.
+async fn run_explore_subagent(
+    question: &str,
+    focus_dir: Option<&str>,
+    workspace_dir: &str,
+    client: &reqwest::Client,
+    url: &str,
+    key: Option<&str>,
+    provider: &str,
+    model: &str,
+    app: &tauri::AppHandle,
+    label: &str,
+) -> String {
+    let scope = match focus_dir {
+        Some(d) if !d.trim().is_empty() => format!("Focus directory: {}\n", d.trim()),
+        _ => String::new(),
+    };
+
+    let sub_system = format!(
+        "You are an isolated read-only Codebase Explorer subagent for ClifPad.\n\
+         Workspace: {}\n{}\
+         Use read_file, list_files, search, find_file, and find_symbol to thoroughly answer the question.\n\
+         Be concise and concrete: cite exact file paths, symbol names, and line numbers. Do NOT attempt to edit files.",
+        workspace_dir, scope
+    );
+
+    let readonly_names: &[&str] = &["read_file", "list_files", "search", "find_file", "find_symbol"];
+    let raw_tools: Vec<serde_json::Value> = tool_definitions()
+        .into_iter()
+        .filter(|t| {
+            let n = t.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("");
+            readonly_names.contains(&n)
+        })
+        .collect();
+    let sub_tools = if provider == "openai" {
+        raw_tools
+    } else {
+        strip_openai_fields(raw_tools)
+    };
+
+    let mut sub_conv = vec![
+        json!({ "role": "system", "content": sub_system }),
+        json!({ "role": "user", "content": question }),
+    ];
+
+    for step in 0..12 {
+        let _ = app.emit_to(
+            label,
+            "agent_status",
+            format!("Subagent exploring (step {}/12)...", step + 1),
+        );
+
+        let body = json!({
+            "model": model,
+            "messages": sub_conv,
+            "tools": sub_tools,
+            "tool_choice": "auto",
+            "stream": false,
+        });
+
+        let resp = match send_llm_request_with_retry(client, url, key, provider, &body, app, label).await {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                let err = r.text().await.unwrap_or_default();
+                return tool_error("SUBAGENT_API_ERROR", format!("Subagent API error: {}", truncate_utf8_head(&err, 500)), true);
+            }
+            Err(e) => return tool_error("SUBAGENT_FAILED", e, true),
+        };
+
+        let resp_json: serde_json::Value = match resp.json().await {
+            Ok(v) => v,
+            Err(e) => return tool_error("SUBAGENT_PARSE_ERROR", e.to_string(), true),
+        };
+
+        let content = resp_json
+            .pointer("/choices/0/message/content")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let tool_calls = resp_json
+            .pointer("/choices/0/message/tool_calls")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        if tool_calls.is_empty() {
+            return tool_success(json!(if content.is_empty() {
+                "Subagent completed without findings.".to_string()
+            } else {
+                content
+            }));
+        }
+
+        sub_conv.push(json!({
+            "role": "assistant",
+            "content": if content.is_empty() { serde_json::Value::Null } else { json!(content) },
+            "tool_calls": tool_calls,
+        }));
+
+        for tc in &tool_calls {
+            let id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let name = tc.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let args_str = tc.pointer("/function/arguments").and_then(|v| v.as_str()).unwrap_or("{}");
+            let args: serde_json::Value = serde_json::from_str(args_str)
+                .or_else(|_| serde_json::from_str(&repair_json(args_str)))
+                .unwrap_or_else(|_| json!({}));
+
+            let res = if !readonly_names.contains(&name.as_str()) {
+                tool_error("SUBAGENT_READONLY", format!("Tool '{}' is not allowed in read-only explore subagent.", name), false)
+            } else if let Err(e) = validate_tool_args(&name, &args) {
+                tool_error("INVALID_TOOL_ARGUMENTS", e, true)
+            } else {
+                execute_tool(&name, &args, workspace_dir, None, AgentMode::Ask).await
+            };
+            let capped = cap_or_spill_tool_result(workspace_dir, &id, &res);
+            sub_conv.push(json!({
+                "role": "tool",
+                "tool_call_id": id,
+                "content": capped,
+            }));
+        }
+    }
+
+    tool_success(json!("Subagent reached its 12-step exploration limit. Ask a narrower follow-up question or inspect the cited files directly."))
 }
 
 /// Load patterns from `.clif-ignore` in the workspace root.
@@ -1734,12 +2478,17 @@ async fn run_agent_loop(
         "content": runtime_context,
     }));
 
-    // Add attached file contents as separate volatile system messages.
+    // Add attached file contents as separate volatile system messages, and
+    // pre-mark them in CONV_READ_FILES so the agent can edit attached files
+    // directly without a redundant read_file round-trip.
     for file_path in &context_files {
         let full_path = resolve_path(file_path, &workspace_dir);
         if let Ok(content) = tokio::fs::read_to_string(&full_path).await {
+            if let Ok(canonical) = std::fs::canonicalize(&full_path) {
+                track_file_read(Some(session_id), &canonical);
+            }
             let truncated = if content.len() > 30000 {
-                format!("{}... (truncated)", &content[..30000])
+                format!("{}... (truncated)", truncate_utf8_head(&content, 30000))
             } else {
                 content
             };
@@ -1835,10 +2584,12 @@ async fn run_agent_loop(
         }));
     }
 
-    let raw_tools = tool_definitions();
+    let raw_tools = filter_tools_for_mode(tool_definitions(), mode);
     let tools = if provider == "openai" { raw_tools } else { strip_openai_fields(raw_tools) };
     let client = reqwest::Client::new();
     let max_turns = 200; // Safety limit — compaction handles context
+    let mut doom_tracker = DoomLoopTracker::new();
+    let mut overflow_retries: u8 = 0;
 
     for _turn in 0..max_turns {
         // Periodic context refresh
@@ -1875,7 +2626,17 @@ async fn run_agent_loop(
         let estimated_tokens = estimate_conversation_tokens(&conversation);
         if estimated_tokens > 100_000 {
             let before = estimated_tokens;
-            compact_conversation(&mut conversation, 40_000);
+            let _ = app.emit_to(label, "agent_status", "Compacting conversation context...");
+            compact_conversation_with_llm(
+                &mut conversation,
+                40_000,
+                &client,
+                &url,
+                key.as_deref(),
+                &provider,
+                &model,
+            )
+            .await;
             let after = estimate_conversation_tokens(&conversation);
             // Emit a structured event the frontend can render as its own UI
             // card instead of appending raw text into the assistant bubble.
@@ -1921,34 +2682,41 @@ async fn run_agent_loop(
             }
         }
 
-        let mut req_builder = client
-            .post(&url)
-            .header("Content-Type", "application/json");
-
-        if let Some(ref k) = key {
-            req_builder = req_builder.header("Authorization", format!("Bearer {}", k));
-        }
-
-        if provider == "openrouter" {
-            req_builder = req_builder
-                .header("HTTP-Referer", "https://clif.dev")
-                .header("X-Title", "ClifPad");
-        }
-
-        let response = req_builder
-            .json(&request_body)
-            .send()
-            .await
-            .map_err(|e| format!("Request failed: {}", e))?;
+        let response = send_llm_request_with_retry(
+            &client,
+            &url,
+            key.as_deref(),
+            &provider,
+            &request_body,
+            &app,
+            label,
+        )
+        .await?;
 
         if !response.status().is_success() {
             let status = response.status();
             let body = response.text().await.unwrap_or_default();
 
-            // Context overflow — compact and retry once
-            if status.as_u16() == 400 && (body.contains("context_length") || body.contains("too many tokens") || body.contains("maximum context")) {
+            // Context overflow — compact semantically and seamlessly retry on the next turn
+            if status.as_u16() == 400
+                && overflow_retries < 2
+                && (body.contains("context_length")
+                    || body.contains("too many tokens")
+                    || body.contains("maximum context"))
+            {
+                overflow_retries += 1;
                 let before = estimate_conversation_tokens(&conversation);
-                compact_conversation(&mut conversation, 20_000);
+                let _ = app.emit_to(label, "agent_status", "Context overflow — compacting and retrying...");
+                compact_conversation_with_llm(
+                    &mut conversation,
+                    20_000,
+                    &client,
+                    &url,
+                    key.as_deref(),
+                    &provider,
+                    &model,
+                )
+                .await;
                 let after = estimate_conversation_tokens(&conversation);
                 let _ = app.emit_to(
                     label,
@@ -1960,45 +2728,12 @@ async fn run_agent_loop(
                         "threshold": 0,
                     }),
                 );
-
-                let mut retry_body = json!({
-                    "model": model,
-                    "messages": conversation,
-                    "tools": tools,
-                    "stream": true,
-                });
-                if provider == "openrouter" {
-                    if let Some(obj) = retry_body.as_object_mut() {
-                        obj.insert("transforms".to_string(), json!(["middle-out"]));
-                    }
-                }
-
-                let mut retry_req = client.post(&url).header("Content-Type", "application/json");
-                if let Some(ref k) = key {
-                    retry_req = retry_req.header("Authorization", format!("Bearer {}", k));
-                }
-                if provider == "openrouter" {
-                    retry_req = retry_req
-                        .header("HTTP-Referer", "https://clif.dev")
-                        .header("X-Title", "ClifPad");
-                }
-
-                let retry_response = retry_req.json(&retry_body).send().await
-                    .map_err(|e| format!("Retry failed: {}", e))?;
-
-                if !retry_response.status().is_success() {
-                    let retry_body = retry_response.text().await.unwrap_or_default();
-                    return Err(format!("API error after compaction: {}", retry_body));
-                }
-                // Continue with retry_response — but we need to re-enter the stream parsing.
-                // For simplicity, signal the user to continue.
-                let _ = app.emit_to(label, "agent_stream", "\n*[Compacted. Send another message to continue.]*\n");
-                let _ = app.emit_to(label, "agent_stream", "[DONE]");
-                return Ok(());
+                continue;
             }
 
             return Err(format!("API error {}: {}", status, body));
         }
+        overflow_retries = 0;
 
         // Parse the streaming response
         let mut stream = response.bytes_stream();
@@ -2066,17 +2801,23 @@ async fn run_agent_loop(
                                                 });
 
                                                 if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
-                                                    entry.0 = id.to_string();
+                                                    if !id.is_empty() {
+                                                        entry.0 = id.to_string();
+                                                    }
                                                 }
                                                 if let Some(func) = tc.get("function") {
                                                     if let Some(name) = func.get("name").and_then(|v| v.as_str()) {
-                                                        entry.1 = name.to_string();
-                                                        // INSTANT FEEDBACK: Emit tool name immediately for UI responsiveness
-                                                        // This fires before arguments finish streaming, giving ~1-2s faster perceived speed
-                                                        let _ = app.emit_to(label, "agent_tool_start", json!({
-                                                            "name": name,
-                                                            "index": index
-                                                        }));
+                                                        if !name.is_empty() {
+                                                            let is_new = entry.1.is_empty();
+                                                            entry.1.push_str(name);
+                                                            if is_new {
+                                                                // INSTANT FEEDBACK: Emit tool name once when first seen
+                                                                let _ = app.emit_to(label, "agent_tool_start", json!({
+                                                                    "name": entry.1,
+                                                                    "index": index
+                                                                }));
+                                                            }
+                                                        }
                                                     }
                                                     if let Some(args) = func.get("arguments").and_then(|v| v.as_str()) {
                                                         entry.2.push_str(args);
@@ -2119,8 +2860,11 @@ async fn run_agent_loop(
             return Ok(());
         }
 
-        // If no tool calls, check if the model narrated tool usage without calling tools
-        if tool_calls_map.is_empty() || finish_reason != "tool_calls" {
+        // If no tool calls, check if the model narrated tool usage without calling tools.
+        // Note: Do NOT gate on `finish_reason == "tool_calls"` — several OpenRouter/Gemini/Ollama
+        // providers emit valid tool_calls alongside `finish_reason: "stop"`.
+        let _ = &finish_reason;
+        if tool_calls_map.is_empty() {
             let narrating = assistant_content.contains("Let me read")
                 || assistant_content.contains("Let me edit")
                 || assistant_content.contains("Let me search")
@@ -2182,7 +2926,7 @@ async fn run_agent_loop(
         // a batch of such calls we run them in parallel then collect results in
         // original order. Write/run tools still execute sequentially to avoid
         // race conditions and to preserve the cancel/approval flow.
-        const READONLY_TOOLS: &[&str] = &["read_file", "search", "list_files", "find_file"];
+        const READONLY_TOOLS: &[&str] = &["read_file", "search", "list_files", "find_file", "find_symbol", "todo_read"];
 
         // Pre-parse and validate all args first so we can handle errors uniformly.
         // Produces Vec<(idx, id, name, args_str, parsed_args_or_err)>
@@ -2230,9 +2974,8 @@ async fn run_agent_loop(
         // them in parallel, then fall through to sequential for the rest.
         // This is safe because LLMs almost always put reads first, then writes.
         let readonly_count = prepared.iter().take_while(|c| {
-            c.args.is_ok()
+            c.args.as_ref().map(|a| validate_tool_args(&c.name, a).is_ok()).unwrap_or(false)
                 && READONLY_TOOLS.contains(&c.name.as_str())
-                // submit must always be sequential (it terminates the session)
                 && c.name != "submit"
         }).count();
 
@@ -2263,26 +3006,14 @@ async fn run_agent_loop(
             }))
             .await;
 
-            // Collect results, emit, and push to conversation
-            const MAX_RESULT_CHARS: usize = 12000;
+            // Collect results, emit, and push to conversation (spill oversized outputs to disk)
             for (call, result) in batch.iter().zip(results.into_iter()) {
                 let _ = app.emit_to(
                     label,
                     "agent_tool_result",
                     json!({ "tool_call_id": call.id, "result": &result }),
                 );
-                let context_result = if result.len() > MAX_RESULT_CHARS {
-                    let head = &result[..MAX_RESULT_CHARS / 2];
-                    let tail = &result[result.len() - MAX_RESULT_CHARS / 2..];
-                    format!(
-                        "{}\n\n[... {} chars omitted — use read_file with offset for full content ...]\n\n{}",
-                        head,
-                        result.len() - MAX_RESULT_CHARS,
-                        tail
-                    )
-                } else {
-                    result
-                };
+                let context_result = cap_or_spill_tool_result(&workspace_dir, &call.id, &result);
                 conversation.push(json!({
                     "role": "tool",
                     "tool_call_id": call.id,
@@ -2366,6 +3097,7 @@ async fn run_agent_loop(
                 "find_symbol" => "Looking up symbol...",
                 "todo_write" => "Updating task list...",
                 "todo_read" => "Reading task list...",
+                "delegate_explore" => "Subagent exploring codebase...",
                 "run_command" => "Running command...",
                 _ => "Working...",
             };
@@ -2378,39 +3110,64 @@ async fn run_agent_loop(
                 json!({ "id": call.id, "name": call.name, "arguments": call.args_str }),
             );
 
-            // For run_command: request user approval before executing.
-            // Emit approval request, wait for frontend response (or cancel).
-            let result = if call.name == "run_command" {
+            // Execute delegate_explore (isolated read-only subagent) or run_command (with smart approval) or standard tool
+            let result = if call.name == "delegate_explore" {
+                let question = args.get("question").and_then(|v| v.as_str()).unwrap_or("");
+                let focus_dir = args.get("focus_dir").and_then(|v| v.as_str());
+                run_explore_subagent(
+                    question,
+                    focus_dir,
+                    &workspace_dir,
+                    &client,
+                    &url,
+                    key.as_deref(),
+                    &provider,
+                    &model,
+                    &app,
+                    label,
+                )
+                .await
+            } else if call.name == "run_command" {
                 let command_preview = args.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let auto_approved = is_command_auto_approved(session_id, &command_preview);
 
-                let (approval_tx, approval_rx) = tokio::sync::oneshot::channel::<bool>();
-                {
-                    let mut approvals = COMMAND_APPROVALS.lock().unwrap_or_else(|e| e.into_inner());
-                    approvals.insert(session_id.to_string(), approval_tx);
-                }
+                let decision = if auto_approved {
+                    CommandApproval { approved: true, always_allow: false }
+                } else {
+                    let (approval_tx, approval_rx) = tokio::sync::oneshot::channel::<CommandApproval>();
+                    {
+                        let mut approvals = COMMAND_APPROVALS.lock().unwrap_or_else(|e| e.into_inner());
+                        approvals.insert(session_id.to_string(), approval_tx);
+                    }
 
-                let _ = app.emit_to(label, "agent_command_approval", json!({
-                    "session_id": session_id,
-                    "command": command_preview,
-                    "tool_call_id": call.id,
-                }));
+                    let _ = app.emit_to(label, "agent_command_approval", json!({
+                        "session_id": session_id,
+                        "command": command_preview,
+                        "prefix": command_prefix(&command_preview),
+                        "tool_call_id": call.id,
+                    }));
 
-                // Wait for approval or cancel
-                let approved = tokio::select! {
-                    result = approval_rx => result.unwrap_or(false),
-                    _ = async {
-                        loop {
-                            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                            if cancel_rx.try_recv().is_ok() { break; }
+                    // Wait for approval or cancel
+                    tokio::select! {
+                        res = approval_rx => res.unwrap_or(CommandApproval { approved: false, always_allow: false }),
+                        _ = async {
+                            loop {
+                                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                                if cancel_rx.try_recv().is_ok() { break; }
+                            }
+                        } => {
+                            let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
+                            let _ = app.emit_to(label, "agent_stream", "[DONE]");
+                            return Ok(());
                         }
-                    } => {
-                        let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
-                        let _ = app.emit_to(label, "agent_stream", "[DONE]");
-                        return Ok(());
                     }
                 };
 
-                if !approved {
+                if decision.approved && decision.always_allow {
+                    remember_approved_command(session_id, &command_preview);
+                }
+
+                if !decision.approved {
                     "Command blocked by user.".to_string()
                 } else {
                     // Execute with cancel-race
@@ -2449,31 +3206,23 @@ async fn run_agent_loop(
                 json!({ "tool_call_id": call.id, "result": &result }),
             );
 
-            // Cap tool result before adding to conversation to prevent context explosion.
-            // A single uncapped read_file or list_files can add 300K+ tokens.
-            const MAX_RESULT_CHARS: usize = 12000;
-            let context_result = if result.len() > MAX_RESULT_CHARS {
-                let head = &result[..MAX_RESULT_CHARS / 2];
-                let tail = &result[result.len() - MAX_RESULT_CHARS / 2..];
-                format!(
-                    "{}\n\n[... {} chars omitted — use read_file with offset for full content ...]\n\n{}",
-                    head,
-                    result.len() - MAX_RESULT_CHARS,
-                    tail
-                )
-            } else {
-                result
-            };
+            // Spill oversized outputs to `.clif/tool-output/` so nothing is silently lost
+            let context_result = cap_or_spill_tool_result(&workspace_dir, &call.id, &result);
 
             conversation.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
                 "content": context_result,
             }));
-        }
 
-        // Reset for next iteration
-        assistant_content = String::new();
+            // Doom-loop detection: nudge the model if repeating identical or A-B-A-B calls
+            if let Some(loop_warning) = doom_tracker.record_and_check(&call.name, &call.args_str) {
+                conversation.push(json!({
+                    "role": "system",
+                    "content": format!("[Loop guard] {}", loop_warning),
+                }));
+            }
+        }
     }
 
     // Safety limit reached (should rarely happen with compaction)
@@ -2670,7 +3419,7 @@ pub async fn clif_init_project(
                 "write_file" => "Writing .clif/CLIF.md".to_string(),
                 "run_command" => {
                     let cmd = args.get("command").and_then(|v| v.as_str()).unwrap_or("...");
-                    format!("Running: {}", &cmd[..cmd.len().min(40)])
+                    format!("Running: {}", truncate_utf8_head(cmd, 40))
                 }
                 "submit" => "Finalizing context file...".to_string(),
                 _ => format!("{}...", name),
@@ -2916,5 +3665,114 @@ mod tests {
         evict_one_if_full(&mut map, &keep);
         assert_eq!(map.len(), MAX_TRACKED_CONVERSATIONS - 1);
         assert!(!map.contains_key(&keep), "must not evict the incoming key");
+    }
+
+    #[test]
+    fn truncate_utf8_handles_multibyte_boundaries_safely() {
+        let s = "hello 🚀 world 日本語 test";
+        // Cut right in the middle of the 4-byte emoji and 3-byte kanji
+        for max_bytes in 0..=s.len() + 5 {
+            let head = truncate_utf8_head(s, max_bytes);
+            assert!(head.len() <= max_bytes);
+            assert!(s.starts_with(head));
+
+            let tail = truncate_utf8_tail(s, max_bytes);
+            assert!(tail.len() <= max_bytes);
+            assert!(s.ends_with(tail));
+        }
+    }
+
+    #[test]
+    fn doom_loop_tracker_detects_repeats_and_oscillation() {
+        let mut tracker = DoomLoopTracker::new();
+        assert!(tracker.record_and_check("read_file", r#"{"path":"a.rs"}"#).is_none());
+        assert!(tracker.record_and_check("read_file", r#"{"path":"a.rs"}"#).is_none());
+        // 3rd identical call triggers loop guard
+        assert!(tracker.record_and_check("read_file", r#"{"path":"a.rs"}"#).is_some());
+
+        let mut osc = DoomLoopTracker::new();
+        assert!(osc.record_and_check("read_file", r#"{"path":"a.rs"}"#).is_none());
+        assert!(osc.record_and_check("edit_file", r#"{"path":"a.rs"}"#).is_none());
+        assert!(osc.record_and_check("read_file", r#"{"path":"a.rs"}"#).is_none());
+        // A-B-A-B triggers loop guard
+        assert!(osc.record_and_check("edit_file", r#"{"path":"a.rs"}"#).is_some());
+    }
+
+    #[test]
+    fn filter_tools_for_mode_strips_mutating_tools_in_ask_and_plan() {
+        let all = tool_definitions();
+        let ask_tools = filter_tools_for_mode(all.clone(), AgentMode::Ask);
+        let plan_tools = filter_tools_for_mode(all.clone(), AgentMode::Plan);
+        let agent_tools = filter_tools_for_mode(all, AgentMode::Agent);
+
+        let names = |v: &[serde_json::Value]| -> Vec<String> {
+            v.iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(|s| s.to_string()))
+                .collect()
+        };
+
+        for restricted in [names(&ask_tools), names(&plan_tools)] {
+            assert!(!restricted.contains(&"write_file".to_string()));
+            assert!(!restricted.contains(&"edit_file".to_string()));
+            assert!(!restricted.contains(&"run_command".to_string()));
+            assert!(restricted.contains(&"read_file".to_string()));
+            assert!(restricted.contains(&"delegate_explore".to_string()));
+        }
+        assert!(names(&agent_tools).contains(&"write_file".to_string()));
+        assert!(names(&agent_tools).contains(&"run_command".to_string()));
+    }
+
+    #[test]
+    fn is_safe_readonly_command_allows_readonly_and_blocks_mutations() {
+        assert!(is_safe_readonly_command("git status"));
+        assert!(is_safe_readonly_command("git diff --stat"));
+        assert!(is_safe_readonly_command("ls -la src"));
+        assert!(is_safe_readonly_command("rg foo src"));
+        assert!(is_safe_readonly_command("cargo check"));
+
+        // Chaining, redirection, subshells, and mutating commands must be blocked
+        assert!(!is_safe_readonly_command("git status && rm -rf /"));
+        assert!(!is_safe_readonly_command("ls > out.txt"));
+        assert!(!is_safe_readonly_command("git push origin main"));
+        assert!(!is_safe_readonly_command("rm -rf build"));
+        assert!(!is_safe_readonly_command("echo $(whoami)"));
+    }
+
+    #[test]
+    fn leading_system_count_and_prune_old_tool_outputs() {
+        let mut conv = vec![
+            json!({"role": "system", "content": "main system"}),
+            json!({"role": "system", "content": "runtime context"}),
+            json!({"role": "user", "content": "fix bug"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "x".repeat(5000)}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]}),
+            json!({"role": "tool", "tool_call_id": "c2", "content": "y".repeat(5000)}),
+            json!({"role": "assistant", "content": "done"}),
+        ];
+        assert_eq!(leading_system_count(&conv), 2);
+        // 5000 chars ~= 1255 tokens; protect_tokens=1500 keeps the newest tool result and prunes the older one
+        let pruned = prune_old_tool_outputs(&mut conv, 1_500);
+        assert_eq!(pruned, 1);
+        // First tool output (older than budget) was pruned; second (recent) was kept
+        assert!(conv[4]["content"].as_str().unwrap().contains("pruned"));
+        assert_eq!(conv[6]["content"].as_str().unwrap().len(), 5000);
+    }
+
+    #[test]
+    fn canonicalize_for_write_allows_new_nested_dirs_and_blocks_escape() {
+        let tmp = std::env::temp_dir().join(format!("clif_canon_test_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let ws = tmp.to_string_lossy().to_string();
+
+        // New nested file inside workspace should succeed
+        let ok_res = ensure_path_in_workspace("new_dir/sub/file.txt", &ws, true);
+        assert!(ok_res.is_ok(), "expected nested new path to succeed: {:?}", ok_res);
+
+        // Traversal outside workspace must fail
+        let bad_res = ensure_path_in_workspace("../../outside_clif_test.txt", &ws, true);
+        assert!(bad_res.is_err(), "expected traversal outside workspace to fail");
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

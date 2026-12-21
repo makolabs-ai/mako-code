@@ -68,12 +68,20 @@ const Tab: Component<TabProps> = (props) => {
   return (
     <div class="relative">
       <div
-        class={`group flex items-center gap-1.5 px-3 cursor-pointer select-none border-r border-[var(--border-color)] shrink-0 ${
-          props.isActive
-            ? "bg-[var(--editor-bg)] text-[var(--text-primary)] border-b-2 border-b-[var(--accent-color)]"
-            : "bg-[var(--tab-bg)] text-[var(--text-secondary)] hover:bg-[var(--tab-hover-bg)] border-b-2 border-b-transparent"
-        }`}
-        style={{ height: "var(--tab-height, 36px)" }}
+        class="group flex items-center gap-1.5 px-3 cursor-pointer select-none shrink-0 transition-colors"
+        style={{
+          height: "var(--tab-height, 34px)",
+          background: props.isActive ? "var(--bg-base)" : "var(--bg-surface)",
+          color: props.isActive ? "var(--text-primary)" : "var(--text-secondary)",
+          "border-right": "1px solid var(--border-muted)",
+          "border-top": props.isActive ? "2px solid var(--accent-primary)" : "2px solid transparent",
+        }}
+        onMouseEnter={(e) => {
+          if (!props.isActive) (e.currentTarget as HTMLElement).style.background = "var(--bg-hover)";
+        }}
+        onMouseLeave={(e) => {
+          if (!props.isActive) (e.currentTarget as HTMLElement).style.background = "var(--bg-surface)";
+        }}
         onClick={() => props.onSelect()}
         onContextMenu={handleContextMenu}
         onMouseDown={(e) => {
@@ -149,18 +157,25 @@ const Tab: Component<TabProps> = (props) => {
 
         {/* Dirty indicator */}
         <Show when={props.file.isDirty}>
-          <span class="w-1.5 h-1.5 rounded-full bg-white shrink-0" />
+          <span
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ background: "var(--accent-primary)" }}
+            title="Unsaved changes"
+          />
         </Show>
 
         {/* File name */}
-        <span class="text-xs whitespace-nowrap overflow-hidden text-ellipsis max-w-[120px]">
+        <span
+          class="text-xs whitespace-nowrap overflow-hidden text-ellipsis max-w-[140px]"
+          style={{ "font-weight": props.isActive ? "500" : "400" }}
+        >
           {props.file.name}
         </span>
 
         {/* Close button */}
         <button
-          class={`ml-1 w-4 h-4 flex items-center justify-center rounded-sm text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-[var(--hover-bg)] shrink-0 ${
-            props.isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+          class={`ml-1 w-4 h-4 flex items-center justify-center rounded-sm text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-active)] shrink-0 transition-opacity ${
+            props.isActive ? "opacity-80 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
           }`}
           onClick={(e) => {
             e.stopPropagation();
@@ -183,7 +198,7 @@ const Tab: Component<TabProps> = (props) => {
         <Portal mount={document.getElementById("root")!}>
           <div
             data-tab-menu
-            class="fixed z-[9999] py-1 min-w-[180px] rounded shadow-lg border border-[var(--border-color)]"
+            class="fixed z-[9999] py-1 min-w-[180px] rounded-lg shadow-lg border border-[var(--border-default)]"
             style={{
               background: "var(--bg-overlay)",
               left: `${menuPos().x}px`,
@@ -193,33 +208,33 @@ const Tab: Component<TabProps> = (props) => {
             }}
           >
             <button
-              class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--hover-bg)]"
+              class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               onClick={() => { setShowMenu(false); props.onClose(); }}
             >
               Close
             </button>
             <button
-              class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--hover-bg)]"
+              class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               onClick={() => { setShowMenu(false); props.onCloseOthers(); }}
             >
               Close Others
             </button>
             <button
-              class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--hover-bg)]"
+              class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               onClick={() => { setShowMenu(false); props.onCloseAll(); }}
             >
               Close All
             </button>
             <button
-              class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--hover-bg)]"
+              class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
               onClick={() => { setShowMenu(false); props.onCloseToRight(); }}
             >
               Close to the Right
             </button>
             <Show when={props.onPreview}>
-              <div class="my-1 border-t border-[var(--border-color)]" />
+              <div class="my-1 border-t border-[var(--border-muted)]" />
               <button
-                class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--hover-bg)] flex items-center gap-2"
+                class="w-full px-3 py-1.5 text-xs text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-2"
                 onClick={() => { setShowMenu(false); props.onPreview?.(); }}
               >
                 <svg

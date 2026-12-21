@@ -1,5 +1,5 @@
 import { Component, Show, For, createSignal, onCleanup } from "solid-js";
-import { theme, applyTheme, fontSize, setUiFontSize, THEMES, toggleSidebar, sidebarVisible } from "../../stores/uiStore";
+import { theme, applyTheme, fontSize, setUiFontSize, THEMES, toggleSidebar, sidebarVisible, openCommandPalette, toggleZenMode, isZenMode, setSidebarTab, showPanel, sidebarTab } from "../../stores/uiStore";
 import { securityEnabled, setSecurityEnabled } from "../../stores/securityStore";
 import type { Theme } from "../../stores/uiStore";
 import { settings, updateSettings } from "../../stores/settingsStore";
@@ -46,6 +46,22 @@ const GearIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <circle cx="12" cy="12" r="3" />
     <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+  </svg>
+);
+
+const SearchIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="11" cy="11" r="8" />
+    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+  </svg>
+);
+
+const FocusIcon = () => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+    <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+    <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+    <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
   </svg>
 );
 
@@ -454,31 +470,120 @@ const TopBar: Component<{
         >
           ClifCode
         </span>
-        <Show when={getProjectName()}>
+        <Show
+          when={getProjectName()}
+          fallback={
+            <button
+              class="topbar-project text-xs px-2 py-0.5 rounded-md transition-colors"
+              style={{
+                background: "var(--bg-hover)",
+                color: "var(--text-secondary)",
+                border: "1px solid var(--border-default)",
+                cursor: "pointer",
+                "white-space": "nowrap",
+              }}
+              onClick={() => props.onOpenFolder()}
+              title="Open project folder"
+            >
+              Open Folder…
+            </button>
+          }
+        >
           <div
             class="topbar-divider"
             style={{ width: "1px", height: "14px", background: "var(--border-default)", opacity: "0.6" }}
           />
-          <span
-            class="topbar-project text-sm truncate"
+          <button
+            class="topbar-project text-sm truncate rounded px-1.5 py-0.5 transition-colors"
             style={{
-              color: "var(--text-muted)",
+              color: "var(--text-secondary)",
+              background: "transparent",
+              border: "none",
+              cursor: "pointer",
               "max-width": "160px",
               "min-width": "0",
               "white-space": "nowrap",
             }}
-            title={projectRoot() ?? ""}
+            onMouseEnter={(e) => {
+              (e.currentTarget as HTMLElement).style.background = "var(--bg-hover)";
+              (e.currentTarget as HTMLElement).style.color = "var(--text-primary)";
+            }}
+            onMouseLeave={(e) => {
+              (e.currentTarget as HTMLElement).style.background = "transparent";
+              (e.currentTarget as HTMLElement).style.color = "var(--text-secondary)";
+            }}
+            onClick={() => props.onOpenFolder()}
+            title={`${projectRoot() ?? ""} — click to switch folder`}
           >
             {getProjectName()}
-          </span>
+          </button>
         </Show>
       </div>
 
       {/* Draggable spacer */}
-      <div data-tauri-drag-region class="flex-1 h-full" style={{ "min-width": "0" }} />
+      <div data-tauri-drag-region class="flex-1 h-full" style={{ "min-width": "12px" }} />
+
+      {/* Centered Omnibar Command Palette Trigger */}
+      <button
+        class="topbar-omnibar flex items-center justify-between gap-3 rounded-lg px-2.5 transition-all"
+        style={{
+          height: "28px",
+          width: "min(340px, 34vw)",
+          background: "color-mix(in srgb, var(--bg-base) 80%, transparent)",
+          border: "1px solid var(--border-default)",
+          color: "var(--text-muted)",
+          cursor: "pointer",
+          "font-size": "11.5px",
+        }}
+        onMouseEnter={(e) => {
+          (e.currentTarget as HTMLElement).style.borderColor = "var(--accent-primary)";
+          (e.currentTarget as HTMLElement).style.color = "var(--text-primary)";
+        }}
+        onMouseLeave={(e) => {
+          (e.currentTarget as HTMLElement).style.borderColor = "var(--border-default)";
+          (e.currentTarget as HTMLElement).style.color = "var(--text-muted)";
+        }}
+        onClick={() => openCommandPalette("all")}
+        title="Command Palette & Quick Open (⌘P / ⌘⇧P)"
+      >
+        <span class="flex items-center gap-2 min-w-0 truncate">
+          <SearchIcon />
+          <span class="truncate">Search files, symbols, commands…</span>
+        </span>
+        <span class="kbd-pill shrink-0">⌘⇧P</span>
+      </button>
+
+      {/* Draggable spacer */}
+      <div data-tauri-drag-region class="flex-1 h-full" style={{ "min-width": "12px" }} />
 
       {/* Right controls — minimal, icons with labels that collapse on narrow widths */}
       <div class="flex items-center gap-1.5">
+        <IconButton
+          label="Search"
+          active={sidebarVisible() && sidebarTab() === "search"}
+          onClick={() => {
+            if (sidebarVisible() && sidebarTab() === "search") {
+              toggleSidebar();
+            } else {
+              showPanel("files");
+              setSidebarTab("search");
+            }
+          }}
+          title="Search across workspace (⌘⇧F)"
+        >
+          <SearchIcon />
+        </IconButton>
+
+        <IconButton
+          label="Focus"
+          active={isZenMode()}
+          accent={isZenMode() ? "var(--accent-primary)" : undefined}
+          onClick={() => toggleZenMode()}
+          title={isZenMode() ? "Exit Zen Focus Mode" : "Zen Focus Mode (hide sidebars)"}
+        >
+          <FocusIcon />
+        </IconButton>
+
         <IconButton
           label="Browser"
           onClick={() => props.onOpenBrowser()}
@@ -488,10 +593,10 @@ const TopBar: Component<{
         </IconButton>
 
         <IconButton
-          label={sidebarVisible() ? "Files" : "Files"}
+          label="Files"
           active={sidebarVisible()}
           onClick={() => toggleSidebar()}
-          title={sidebarVisible() ? "Hide Git/Files panel" : "Show Git/Files panel"}
+          title={sidebarVisible() ? "Hide Git/Files panel (⌘B)" : "Show Git/Files panel (⌘B)"}
         >
           <FolderIcon />
         </IconButton>
@@ -501,16 +606,20 @@ const TopBar: Component<{
 
       {/*
         Scoped CSS:
-        - Hide button text labels under 900px so icons remain visible
-        - Hide project name and brand text under 720px
+        - Hide button text labels under 1020px so icons remain visible
+        - Hide omnibar under 640px
+        - Hide project name and brand text under 760px
       */}
       <style>{`
-        @media (max-width: 900px) {
+        @media (max-width: 1020px) {
           .topbar-icon-btn .topbar-btn-label { display: none; }
         }
-        @media (max-width: 720px) {
+        @media (max-width: 760px) {
           .topbar-project { display: none !important; }
           .topbar-divider { display: none !important; }
+        }
+        @media (max-width: 640px) {
+          .topbar-omnibar { display: none !important; }
         }
         @media (max-width: 560px) {
           .topbar-brand { display: none !important; }

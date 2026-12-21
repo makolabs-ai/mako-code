@@ -17,9 +17,20 @@
     --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
 
     /* Sizes */
-    --status-bar-height: 24px;
-    --tab-height: 36px;
-    --topbar-height: 48px;
+    --status-bar-height: 26px;
+    --tab-height: 34px;
+    --topbar-height: 44px;
+
+    /* Semantic aliases (keep legacy/component tokens consistent across all 20 themes) */
+    --editor-bg: var(--bg-base);
+    --sidebar-bg: var(--bg-surface);
+    --bg-tertiary: var(--bg-elevated);
+    --tab-bg: var(--bg-surface);
+    --tab-hover-bg: var(--bg-hover);
+    --hover-bg: var(--bg-hover);
+    --border-color: var(--border-default);
+    --accent-color: var(--accent-primary);
+    --text-tertiary: var(--text-muted);
   }
 
   /* ─── Midnight (default) ─── */
@@ -707,8 +718,41 @@
   to { opacity: 1; transform: translateX(0); }
 }
 
+@keyframes modal-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes float-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .animate-slide-in {
   animation: slide-in 0.2s ease-out;
+}
+
+.animate-modal-in {
+  animation: modal-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-float-in {
+  animation: float-in 0.15s ease-out;
+}
+
+.kbd-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  border: 1px solid var(--border-default);
 }
 
 /* ─── Utilities ─── */

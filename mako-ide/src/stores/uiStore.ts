@@ -67,12 +67,57 @@ export function clampPanelWidth(
   return Math.max(minWidth, Math.min(panelWidth, maxAllowedWidth));
 }
 
+export type SidebarTab = "files" | "search" | "git" | "analyze";
+export type PaletteMode = "all" | "commands" | "files" | "symbols" | "search";
+
+export interface EditorCursorState {
+  line: number;
+  column: number;
+  selectedText: string;
+  startLine: number;
+  endLine: number;
+  selectionChars: number;
+}
+
 // UI state
 const [theme, setTheme] = createSignal<Theme>("midnight");
 const [fontSize, setFontSize] = createSignal(14);
 const [showCommandPalette, setShowCommandPalette] = createSignal(false);
+const [commandPaletteMode, setCommandPaletteMode] = createSignal<PaletteMode>("all");
+const [sidebarTab, setSidebarTab] = createSignal<SidebarTab>("files");
+const [showInlineAi, setShowInlineAi] = createSignal(false);
+const [isZenMode, setIsZenMode] = createSignal(false);
+const [editorCursor, setEditorCursor] = createSignal<EditorCursorState>({
+  line: 1,
+  column: 1,
+  selectedText: "",
+  startLine: 1,
+  endLine: 1,
+  selectionChars: 0,
+});
+let preZenPanels: Set<Panel> | null = null;
 const [devDrawerOpen, setDevDrawerOpen] = createSignal(false);
 const [devDrawerHeight, setDevDrawerHeight] = createSignal(50);
+
+function openCommandPalette(mode: PaletteMode = "all") {
+  setCommandPaletteMode(mode);
+  setShowCommandPalette(true);
+}
+
+function toggleZenMode() {
+  if (!isZenMode()) {
+    preZenPanels = new Set(visiblePanels());
+    setVisiblePanels(new Set<Panel>(["editor"]));
+    setIsZenMode(true);
+  } else {
+    const restore = preZenPanels && preZenPanels.size > 0
+      ? preZenPanels
+      : new Set<Panel>(["files", "editor", "agent", "terminal"]);
+    setVisiblePanels(restore);
+    preZenPanels = null;
+    setIsZenMode(false);
+  }
+}
 
 // Top-level view mode. Only Code (normal IDE) remains; retained as a single-
 // value type so existing `viewMode()` callers keep working.
@@ -224,6 +269,17 @@ export {
   // Other UI state
   showCommandPalette,
   setShowCommandPalette,
+  commandPaletteMode,
+  setCommandPaletteMode,
+  openCommandPalette,
+  sidebarTab,
+  setSidebarTab,
+  showInlineAi,
+  setShowInlineAi,
+  isZenMode,
+  toggleZenMode,
+  editorCursor,
+  setEditorCursor,
   devDrawerOpen,
   setDevDrawerOpen,
   devDrawerHeight,

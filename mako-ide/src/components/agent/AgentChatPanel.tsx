@@ -1,4 +1,4 @@
-import { Component, For, Show, createSignal, createEffect, createMemo, onMount, onCleanup, lazy, Suspense, type Accessor } from "solid-js";
+import { Component, For, Show, createSignal, createEffect, createMemo, onMount, onCleanup, type Accessor } from "solid-js";
 import {
   agentMessages,
   setAgentMessages,
@@ -6,40 +6,37 @@ import {
   agentStreaming,
   agentTokens,
   agentStatus,
-  agentTabs,
-  activeAgentTab,
   sendAgentMessage,
   stopAgent,
   forcePushAgent,
   startNewSession,
-  switchAgentTab,
-  removeAgentTab,
   initAgentListeners,
   restoreAgentHistory,
   queuedMessages,
+  pendingAgentDispatch,
+  setPendingAgentDispatch,
+  activeAgentTab,
 } from "../../stores/agentStore";
 import { invoke } from "@tauri-apps/api/core";
 import { produce } from "solid-js/store";
 
-import { activeFile, projectRoot, fileTree } from "../../stores/fileStore";
+import { activeFile, projectRoot, fileTree, openFile, openDiff } from "../../stores/fileStore";
 import type { FileEntry } from "../../types/files";
 import { currentBranch } from "../../stores/gitStore";
 import { settings, updateSettings } from "../../stores/settingsStore";
 import { fontSize } from "../../stores/uiStore";
-import { getApiKey, setApiKey as saveApiKey, agentApproveCommand, clifProjectInitialized, clifReadContext, clifInitProject, getModels } from "../../lib/tauri";
+import { showToast } from "../../stores/toastStore";
+import { getApiKey, setApiKey as saveApiKey, agentApproveCommand, agentRevertFile, agentRevertAll, clifProjectInitialized, clifInitProject, getModels } from "../../lib/tauri";
 import ChatMessage from "./ChatMessage";
 import type { AgentContext } from "../../types/agent";
 
 // Extracted sub-components
-import { SparkleIcon, SendIcon, StopIcon, KeyIcon, GearIcon } from "./icons";
-import { PROVIDERS, POPULAR_MODELS, formatPrice, modelProviderLabel, type OpenRouterModel } from "./constants";
-import SetupView from "./SetupView";
-import SettingsPanel from "./SettingsPanel";
+import { SendIcon, StopIcon } from "./icons";
+import { POPULAR_MODELS, type OpenRouterModel } from "./constants";
 import ModelBrowser from "./ModelBrowser";
 import AgentMarkdownStyles from "./AgentMarkdownStyles";
 import ContextFilesPanel from "./ContextFilesPanel";
 import MentionDropdown from "./MentionDropdown";
-import ChatInputArea from "./ChatInputArea";
 import AgentTabs from "./AgentTabs";
 import InitProjectBanner from "./InitProjectBanner";
 import ProviderModelSelector from "./ProviderModelSelector";
@@ -95,7 +92,7 @@ const AgentChatPanel: Component = () => {
   const [fetchingModels, setFetchingModels] = createSignal(false);
   const [modelSort, setModelSort] = createSignal<"name" | "price-asc" | "price-desc" | "ctx">("name");
   const [modelProviderFilter, setModelProviderFilter] = createSignal("all");
-  const [pendingCommand, setPendingCommand] = createSignal<{ sessionId: string; command: string; toolCallId: string } | null>(null);
+  const [pendingCommand, setPendingCommand] = createSignal<{ sessionId: string; command: string; toolCallId: string; prefix?: string } | null>(null);
   const [clifInitializing, setClifInitializing] = createSignal(false);
   const [clifInitProgress, setClifInitProgress] = createSignal<{ step: number; total: number; message: string; elapsed_secs: number }>({ step: 0, total: 15, message: "", elapsed_secs: 0 });
   const [clifExists, setClifExists] = createSignal<boolean | null>(null); // null = checking
@@ -108,6 +105,121 @@ const AgentChatPanel: Component = () => {
   const [pastedImages, setPastedImages] = createSignal<string[]>([]); // base64 data URLs
   const [agentMode, setAgentMode] = createSignal<"agent" | "ask" | "plan">("agent");
   const [taskListExpanded, setTaskListExpanded] = createSignal(true);
+  const [slashActive, setSlashActive] = createSignal(false);
+  const [slashIndex, setSlashIndex] = createSignal(0);
+  const [touchedExpanded, setTouchedExpanded] = createSignal(false);
+
+  const SLASH_COMMANDS = [
+    {
+      cmd: "/explain",
+      desc: "Explain the active file or current problem",
+      build: () => {
+        const af = activeFile();
+        return af && !af.isBrowser
+          ? `Explain \`${af.path}\` clearly — structure, data flow, and edge cases.`
+          : "Explain how this project is structured and how the main components fit together.";
+      },
+    },
+    {
+      cmd: "/fix",
+      desc: "Find and fix bugs in the active file",
+      build: () => {
+        const af = activeFile();
+        return af && !af.isBrowser
+          ? `Inspect \`${af.path}\` for bugs, edge cases, or type issues and fix them.`
+          : "Check the recent changes in this workspace for bugs and fix any issues.";
+      },
+    },
+    {
+      cmd: "/test",
+      desc: "Generate unit tests for the active file",
+      build: () => {
+        const af = activeFile();
+        return af && !af.isBrowser
+          ? `Write thorough unit tests for \`${af.path}\` matching the project's test conventions.`
+          : "Add unit tests for the key modules in this repository.";
+      },
+    },
+    {
+      cmd: "/refactor",
+      desc: "Refactor for clarity, modularity & performance",
+      build: () => {
+        const af = activeFile();
+        return af && !af.isBrowser
+          ? `Refactor \`${af.path}\` to be cleaner, more modular, and easier to maintain without changing behavior.`
+          : "Identify the highest-leverage refactoring opportunity in the current workspace and apply it.";
+      },
+    },
+    {
+      cmd: "/review",
+      desc: "Review uncommitted git changes",
+      build: () => "Run git status/diff on the workspace and give a concise, actionable code review.",
+    },
+    {
+      cmd: "/clear",
+      desc: "Start a fresh chat tab",
+      build: () => "",
+    },
+  ];
+
+  const slashSuggestions = createMemo(() => {
+    if (!slashActive()) return [];
+    const q = inputValue().trim().toLowerCase();
+    return SLASH_COMMANDS.filter((s) => s.cmd.startsWith(q));
+  });
+
+  // Live "Files Touched" derived from tool calls in the current conversation
+  const touchedFiles = createMemo(() => {
+    const map = new Map<string, { path: string; name: string; kind: "edited" | "read" }>();
+    const root = projectRoot() || "";
+    for (const msg of agentMessages) {
+      if (msg.role !== "tool_call") continue;
+      const name = msg.toolName;
+      const args = msg.toolCalls?.[0]?.arguments;
+      const rawPath = typeof args?.path === "string" ? args.path : null;
+      if (!rawPath) continue;
+      if (name !== "edit_file" && name !== "write_file" && name !== "read_file") continue;
+      const fullPath = root && !rawPath.startsWith("/") ? `${root}/${rawPath}` : rawPath;
+      const fileName = fullPath.split("/").pop() || fullPath;
+      const isEdit = name === "edit_file" || name === "write_file";
+      const prev = map.get(fullPath);
+      if (!prev || isEdit) {
+        map.set(fullPath, {
+          path: fullPath,
+          name: fileName,
+          kind: isEdit ? "edited" : prev?.kind ?? "read",
+        });
+      }
+    }
+    return Array.from(map.values());
+  });
+
+  // Consume cross-IDE dispatches (from Editor Selection, Breadcrumbs, AI Review)
+  createEffect(() => {
+    const req = pendingAgentDispatch();
+    if (!req) return;
+    setPendingAgentDispatch(null);
+
+    if (req.context?.files && req.context.files.length > 0) {
+      setContextFiles((prev) => {
+        const next = new Set(prev);
+        for (const f of req.context!.files!) next.add(f);
+        return Array.from(next);
+      });
+    }
+
+    if (req.autoSend && (hasApiKey() || settings().aiProvider === "ollama")) {
+      void sendAgentMessage(req.text, { ...buildContext(), ...req.context });
+    } else {
+      setInputValue(req.text);
+      setTimeout(() => {
+        if (inputRef) {
+          autoResize(inputRef);
+          inputRef.focus();
+        }
+      }, 30);
+    }
+  });
 
   function flattenFileTree(entries: FileEntry[]): string[] {
     const result: string[] = [];
@@ -185,13 +297,14 @@ const AgentChatPanel: Component = () => {
     // Listen for run_command approval requests from the agent
     const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
     const appWindow = getCurrentWebviewWindow();
-    const unlisten = await appWindow.listen<{ session_id: string; command: string; tool_call_id: string }>(
+    const unlisten = await appWindow.listen<{ session_id: string; command: string; tool_call_id: string; prefix?: string }>(
       "agent_command_approval",
       (event) => {
         setPendingCommand({
           sessionId: event.payload.session_id,
           command: event.payload.command,
           toolCallId: event.payload.tool_call_id,
+          prefix: event.payload.prefix,
         });
       }
     );
@@ -577,7 +690,47 @@ const AgentChatPanel: Component = () => {
     inputRef?.focus();
   }
 
+  function selectSlashCommand(item: typeof SLASH_COMMANDS[number]) {
+    setSlashActive(false);
+    if (item.cmd === "/clear") {
+      setInputValue("");
+      if (inputRef) inputRef.style.height = "auto";
+      if (!agentStreaming()) startNewSession();
+      return;
+    }
+    const prompt = item.build();
+    setInputValue(prompt);
+    setTimeout(() => {
+      if (inputRef) {
+        autoResize(inputRef);
+        inputRef.focus();
+      }
+    }, 10);
+  }
+
   function handleKeyDown(e: KeyboardEvent) {
+    if (slashActive() && slashSuggestions().length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSlashIndex((i) => Math.min(i + 1, slashSuggestions().length - 1));
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSlashIndex((i) => Math.max(i - 1, 0));
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        selectSlashCommand(slashSuggestions()[slashIndex()]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSlashActive(false);
+        return;
+      }
+    }
     if (mentionActive() && mentionSuggestions().length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -819,6 +972,20 @@ const AgentChatPanel: Component = () => {
               hasApiKey={hasApiKey}
               clifInitializing={clifInitializing}
               projectRoot={projectRoot}
+              onOpenApiKey={() => setShowSettings(true)}
+              onSelectPrompt={(text, autoSend) => {
+                if (autoSend && !agentStreaming() && !clifInitializing()) {
+                  void sendAgentMessage(text, buildContext());
+                } else {
+                  setInputValue(text);
+                  setTimeout(() => {
+                    if (inputRef) {
+                      autoResize(inputRef);
+                      inputRef.focus();
+                    }
+                  }, 20);
+                }
+              }}
             />
           }
         >
@@ -826,13 +993,22 @@ const AgentChatPanel: Component = () => {
             <button
               onClick={loadMoreMessages}
               class="w-full text-center py-2 text-xs hover:bg-opacity-50 transition-colors cursor-pointer"
-              style={{ color: "var(--text-muted)", background: "var(--bg-tertiary)" }}
+              style={{ color: "var(--text-muted)", background: "var(--bg-elevated)" }}
             >
               Load {Math.min(BATCH_SIZE, hiddenCount())} older messages ({hiddenCount()} hidden)
             </button>
           </Show>
           <For each={visibleMessages()}>
-            {(msg) => <ChatMessage message={msg} pendingCommand={pendingCommand} onApprove={async (sid, approved) => { setPendingCommand(null); await agentApproveCommand(sid, approved); }} />}
+            {(msg) => (
+              <ChatMessage
+                message={msg}
+                pendingCommand={pendingCommand}
+                onApprove={async (sid, approved, alwaysAllow) => {
+                  setPendingCommand(null);
+                  await agentApproveCommand(sid, approved, alwaysAllow);
+                }}
+              />
+            )}
           </For>
           <Show when={agentStreaming() && agentStatus()}>
             <div
@@ -853,9 +1029,9 @@ const AgentChatPanel: Component = () => {
             onClick={() => { setIsUserScrolledUp(false); scrollToBottom(); }}
             class="sticky bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium shadow-lg transition-all z-10"
             style={{
-              background: "var(--bg-tertiary)",
+              background: "var(--bg-elevated)",
               color: "var(--text-muted)",
-              border: "1px solid var(--border-color)",
+              border: "1px solid var(--border-default)",
             }}
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -1177,6 +1353,172 @@ const AgentChatPanel: Component = () => {
         </div>
       </Show>
 
+      {/* Live Files Touched Activity Strip */}
+      <Show when={touchedFiles().length > 0}>
+        <div
+          class="shrink-0 mx-3 mt-1.5 rounded-lg overflow-hidden"
+          style={{
+            border: "1px solid var(--border-muted)",
+            background: "var(--bg-base)",
+          }}
+        >
+          <div class="flex items-center justify-between px-2.5 py-1 text-[11px]">
+            <button
+              class="flex-1 flex items-center gap-1.5 font-medium text-left transition-colors"
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--text-secondary)",
+                cursor: "pointer",
+                padding: 0,
+              }}
+              onClick={() => setTouchedExpanded(!touchedExpanded())}
+            >
+              <span style={{ color: "var(--accent-green)" }}>●</span>
+              <span>
+                Session Files ({touchedFiles().filter((f) => f.kind === "edited").length} edited · {touchedFiles().length} touched)
+              </span>
+            </button>
+            <div class="flex items-center gap-2">
+              <Show when={touchedFiles().some((f) => f.kind === "edited")}>
+                <button
+                  class="px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors"
+                  style={{
+                    background: "color-mix(in srgb, var(--accent-red) 12%, transparent)",
+                    color: "var(--accent-red)",
+                    border: "1px solid color-mix(in srgb, var(--accent-red) 28%, transparent)",
+                    cursor: "pointer",
+                  }}
+                  title="Revert all agent edits in this session to their pre-session checkpoints"
+                  onClick={async (e) => {
+                    e.stopPropagation();
+                    try {
+                      const count = await agentRevertAll(activeAgentTab());
+                      if (count > 0) {
+                        showToast(`Reverted ${count} file${count === 1 ? "" : "s"} to pre-session checkpoint`, "info");
+                      } else {
+                        showToast("No session checkpoints to revert", "warn");
+                      }
+                    } catch (err) {
+                      showToast(`Revert failed: ${err}`, "error");
+                    }
+                  }}
+                >
+                  Revert All
+                </button>
+              </Show>
+              <button
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "var(--text-muted)",
+                  "font-size": "10px",
+                  cursor: "pointer",
+                  padding: 0,
+                }}
+                onClick={() => setTouchedExpanded(!touchedExpanded())}
+              >
+                {touchedExpanded() ? "Hide" : "Show"}
+              </button>
+            </div>
+          </div>
+          <Show when={touchedExpanded()}>
+            <div class="flex flex-wrap gap-1 px-2.5 pb-2 pt-0.5">
+              <For each={touchedFiles()}>
+                {(tf) => (
+                  <div
+                    class="flex items-center rounded-md overflow-hidden"
+                    style={{
+                      background: tf.kind === "edited"
+                        ? "color-mix(in srgb, var(--accent-green) 14%, transparent)"
+                        : "var(--bg-hover)",
+                      border: `1px solid ${tf.kind === "edited" ? "color-mix(in srgb, var(--accent-green) 30%, transparent)" : "var(--border-muted)"}`,
+                    }}
+                  >
+                    <button
+                      class="flex items-center gap-1 px-2 py-0.5 text-[10.5px] transition-colors"
+                      style={{
+                        background: "transparent",
+                        color: tf.kind === "edited" ? "var(--accent-green)" : "var(--text-secondary)",
+                        border: "none",
+                        cursor: "pointer",
+                        "font-family": "var(--font-mono)",
+                      }}
+                      onClick={() => {
+                        const root = projectRoot();
+                        if (tf.kind === "edited" && root) {
+                          void openDiff(tf.path, root);
+                        } else {
+                          void openFile(tf.path);
+                        }
+                      }}
+                      title={tf.kind === "edited" ? `View diff: ${tf.path}` : `Open: ${tf.path}`}
+                    >
+                      <span>{tf.kind === "edited" ? "✎" : "○"}</span>
+                      <span class="truncate max-w-[140px]">{tf.name}</span>
+                    </button>
+                    <Show when={tf.kind === "edited"}>
+                      <button
+                        class="px-1.5 py-0.5 text-[10px] transition-colors"
+                        style={{
+                          background: "transparent",
+                          color: "var(--text-muted)",
+                          border: "none",
+                          "border-left": "1px solid color-mix(in srgb, var(--accent-green) 25%, transparent)",
+                          cursor: "pointer",
+                        }}
+                        title={`Revert ${tf.name} to pre-session checkpoint`}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          try {
+                            const msg = await agentRevertFile(activeAgentTab(), tf.path);
+                            showToast(msg, "info");
+                          } catch (err) {
+                            showToast(`Revert failed: ${err}`, "error");
+                          }
+                        }}
+                      >
+                        ↺
+                      </button>
+                    </Show>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+      </Show>
+
+      {/* / slash command dropdown */}
+      <Show when={slashActive() && slashSuggestions().length > 0}>
+        <div
+          class="mx-3 mb-1 rounded-lg overflow-hidden shadow-lg"
+          style={{
+            background: "var(--bg-overlay)",
+            border: "1px solid var(--border-default)",
+            "z-index": "30",
+          }}
+        >
+          <For each={slashSuggestions()}>
+            {(item, i) => (
+              <button
+                class="w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition-colors"
+                style={{
+                  background: slashIndex() === i() ? "var(--bg-active)" : "transparent",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+                onMouseEnter={() => setSlashIndex(i())}
+                onClick={() => selectSlashCommand(item)}
+              >
+                <span class="font-mono font-semibold" style={{ color: "var(--accent-primary)" }}>{item.cmd}</span>
+                <span class="text-[11px] truncate ml-3" style={{ color: "var(--text-muted)" }}>{item.desc}</span>
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+
       {/* @ mention dropdown */}
       <Show when={mentionActive() && mentionSuggestions().length > 0}>
         <MentionDropdown
@@ -1314,7 +1656,7 @@ const AgentChatPanel: Component = () => {
                 ? `${queuedMessages().length} queued — Shift+Enter to force`
                 : (agentStreaming() || clifInitializing())
                 ? "Type to queue..."
-                : "Ask the agent... (@ for files)"
+                : "Ask Clif... (@ files, / workflows)"
             }
             rows={1}
             value={inputValue()}
@@ -1323,6 +1665,15 @@ const AgentChatPanel: Component = () => {
               const val = e.currentTarget.value;
               setInputValue(val);
               autoResize(e.currentTarget);
+
+              // Slash command detection at start of input
+              if (val.startsWith("/") && !val.includes(" ") && !val.includes("\n")) {
+                setSlashActive(true);
+                setSlashIndex(0);
+                setMentionActive(false);
+                return;
+              }
+              setSlashActive(false);
 
               const cursor = e.currentTarget.selectionStart ?? val.length;
               const textBefore = val.slice(0, cursor);

@@ -1,7 +1,7 @@
 import { Component, Show, createSignal, createMemo, For, type Accessor } from "solid-js";
 import { marked } from "marked";
 import { fontSize } from "../../stores/uiStore";
-import { openFile } from "../../stores/fileStore";
+import { openFile, openDiff, projectRoot } from "../../stores/fileStore";
 import { openExternal } from "../../lib/tauri";
 import type { AgentMessage } from "../../types/agent";
 
@@ -9,6 +9,7 @@ export interface PendingCommand {
   sessionId: string;
   command: string;
   toolCallId: string;
+  prefix?: string;
 }
 
 const CopyButton: Component<{ text: string }> = (props) => {
@@ -233,7 +234,7 @@ function renderWithFileLinks(text: string, fs: typeof fontSize) {
 const ToolCallCard: Component<{
   message: AgentMessage;
   pendingCommand?: Accessor<PendingCommand | null>;
-  onApprove?: (sessionId: string, approved: boolean) => void;
+  onApprove?: (sessionId: string, approved: boolean, alwaysAllow?: boolean) => void;
 }> = (props) => {
   const [expanded, setExpanded] = createSignal(false);
   const toolCall = () => props.message.toolCalls?.[0];
@@ -281,6 +282,8 @@ const ToolCallCard: Component<{
       }
       case "todo_read":
         return "current tasks";
+      case "delegate_explore":
+        return (args.question as string) || "exploring codebase";
       default: return "";
     }
   };
@@ -347,6 +350,37 @@ const ToolCallCard: Component<{
               {toolSummary()}
             </span>
           </Show>
+          <Show
+            when={
+              (props.message.toolName === "read_file" ||
+                props.message.toolName === "write_file" ||
+                props.message.toolName === "edit_file") &&
+              typeof toolCall()?.arguments?.path === "string"
+            }
+          >
+            <span
+              class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors"
+              style={{
+                background: "var(--bg-hover)",
+                color: "var(--accent-primary)",
+                cursor: "pointer",
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rawPath = toolCall()!.arguments.path as string;
+                const root = projectRoot();
+                const fullPath = root && !rawPath.startsWith("/") ? `${root}/${rawPath}` : rawPath;
+                if (props.message.toolName === "edit_file" && root) {
+                  void openDiff(fullPath, root);
+                } else {
+                  void openFile(fullPath);
+                }
+              }}
+              title={props.message.toolName === "edit_file" ? "Open diff in editor" : "Open file in editor"}
+            >
+              {props.message.toolName === "edit_file" ? "Diff" : "Open"}
+            </span>
+          </Show>
           <Show when={toolCall()?.status === "running"}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" class="animate-spin shrink-0">
               <path d="M21 12a9 9 0 1 1-6.219-8.56" />
@@ -388,10 +422,33 @@ const ToolCallCard: Component<{
             onClick={(e) => {
               e.stopPropagation();
               const pending = props.pendingCommand?.();
-              if (pending) props.onApprove?.(pending.sessionId, true);
+              if (pending) props.onApprove?.(pending.sessionId, true, false);
             }}
           >
             Allow
+          </button>
+          <button
+            class="flex-1 rounded-md py-1.5 px-2 text-xs font-semibold transition-colors truncate"
+            style={{
+              background: "color-mix(in srgb, var(--accent-green) 14%, transparent)",
+              color: "var(--accent-green)",
+              border: "1px solid color-mix(in srgb, var(--accent-green) 30%, transparent)",
+              cursor: "pointer",
+            }}
+            title={
+              props.pendingCommand?.()?.prefix
+                ? `Always allow "${props.pendingCommand?.()?.prefix}" commands in this chat`
+                : "Always allow this command prefix in this chat"
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              const pending = props.pendingCommand?.();
+              if (pending) props.onApprove?.(pending.sessionId, true, true);
+            }}
+          >
+            {props.pendingCommand?.()?.prefix
+              ? `Always (${props.pendingCommand?.()?.prefix})`
+              : "Always Allow"}
           </button>
           <button
             class="flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors"
@@ -404,7 +461,7 @@ const ToolCallCard: Component<{
             onClick={(e) => {
               e.stopPropagation();
               const pending = props.pendingCommand?.();
-              if (pending) props.onApprove?.(pending.sessionId, false);
+              if (pending) props.onApprove?.(pending.sessionId, false, false);
             }}
           >
             Block
@@ -469,7 +526,7 @@ const ToolCallCard: Component<{
 const ChatMessage: Component<{
   message: AgentMessage;
   pendingCommand?: Accessor<PendingCommand | null>;
-  onApprove?: (sessionId: string, approved: boolean) => void;
+  onApprove?: (sessionId: string, approved: boolean, alwaysAllow?: boolean) => void;
 }> = (props) => {
   const isUser = () => props.message.role === "user";
   const isToolCall = () => props.message.role === "tool_call";

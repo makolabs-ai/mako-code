@@ -16,11 +16,12 @@ import type { GitLogEntry } from "../../types/git";
 import { FileRow, GitGraphRow, PlusIcon } from "../git";
 import { ResizeHandle, GitSyncButton, SidebarToolbarButton } from "../ui";
 import { settings } from "../../stores/settingsStore";
+import { sidebarTab, setSidebarTab, showPanel, type SidebarTab } from "../../stores/uiStore";
+import { dispatchToAgent } from "../../stores/agentStore";
+import SearchPanel from "../explorer/SearchPanel";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 const FileTree = lazy(() => import("../explorer/FileTree"));
-
-type SidebarTab = "files" | "git" | "analyze";
 
 const GitBranchIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -75,7 +76,8 @@ const RefreshIcon = () => (
 );
 
 const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => void; onOpenRecent?: (path: string) => void }> = (props) => {
-  const [activeTab, setActiveTab] = createSignal<SidebarTab>("files");
+  const activeTab = sidebarTab;
+  const setActiveTab = setSidebarTab;
   const [commitMsg, setCommitMsg] = createSignal("");
   const [pendingCommit, setPendingCommit] = createSignal(false);
   const [isCommitting, setIsCommitting] = createSignal(false);
@@ -282,45 +284,74 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
         }}
       >
         <button
-          class="flex-1 flex items-center justify-center gap-1.5 font-medium transition-colors"
+          class="flex-1 flex items-center justify-center gap-1 px-1 font-medium transition-colors text-[11px] min-w-0"
           style={{
             color: activeTab() === "files" ? "var(--text-primary)" : "var(--text-muted)",
             background: activeTab() === "files" ? "var(--bg-base)" : "transparent",
-            "border-bottom": activeTab() === "files" ? "2px solid var(--accent-blue)" : "2px solid transparent",
+            "border-top": "none",
+            "border-left": "none",
+            "border-right": "none",
+            "border-bottom": activeTab() === "files" ? "2px solid var(--accent-primary)" : "2px solid transparent",
+            cursor: "pointer",
           }}
           onClick={() => setActiveTab("files")}
+          title="Files Explorer"
         >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
             <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z" />
             <polyline points="13 2 13 9 20 9" />
           </svg>
-          Files
+          <span class="truncate">Files</span>
         </button>
         <button
-          class="flex-1 flex items-center justify-center gap-1.5 font-medium transition-colors"
+          class="flex-1 flex items-center justify-center gap-1 px-1 font-medium transition-colors text-[11px] min-w-0"
+          style={{
+            color: activeTab() === "search" ? "var(--text-primary)" : "var(--text-muted)",
+            background: activeTab() === "search" ? "var(--bg-base)" : "transparent",
+            "border-top": "none",
+            "border-left": "none",
+            "border-right": "none",
+            "border-bottom": activeTab() === "search" ? "2px solid var(--accent-primary)" : "2px solid transparent",
+            cursor: "pointer",
+          }}
+          onClick={() => setActiveTab("search")}
+          title="Search in Workspace (⌘⇧F)"
+        >
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
+            <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <span class="truncate">Search</span>
+        </button>
+        <button
+          class="flex-1 flex items-center justify-center gap-1 px-1 font-medium transition-colors text-[11px] min-w-0"
           style={{
             color: activeTab() === "git" ? "var(--text-primary)" : "var(--text-muted)",
             background: activeTab() === "git" ? "var(--bg-base)" : "transparent",
-            "border-bottom": activeTab() === "git" ? "2px solid var(--accent-blue)" : "2px solid transparent",
+            "border-top": "none",
+            "border-left": "none",
+            "border-right": "none",
+            "border-bottom": activeTab() === "git" ? "2px solid var(--accent-primary)" : "2px solid transparent",
+            cursor: "pointer",
           }}
           onClick={() => {
             setActiveTab("git");
             refreshGitStatus();
           }}
+          title="Source Control"
         >
           <GitBranchIcon />
-          Git
+          <span class="truncate">Git</span>
           <Show when={changedFiles.length > 0}>
             <span
-              class="flex items-center justify-center rounded-full"
+              class="flex items-center justify-center rounded-full shrink-0"
               style={{
-                "min-width": "16px",
-                height: "16px",
-                "font-size": "0.78em",
-                background: "var(--accent-blue)",
-                color: "#fff",
-                "padding-left": "4px",
-                "padding-right": "4px",
+                "min-width": "14px",
+                height: "14px",
+                "font-size": "9px",
+                background: "var(--accent-primary)",
+                color: "var(--accent-text, #fff)",
+                "padding-left": "3px",
+                "padding-right": "3px",
               }}
             >
               {changedFiles.length}
@@ -328,24 +359,32 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
           </Show>
         </button>
         <button
-          class="flex-1 flex items-center justify-center gap-1.5 font-medium transition-colors"
+          class="flex-1 flex items-center justify-center gap-1 px-1 font-medium transition-colors text-[11px] min-w-0"
           style={{
             color: activeTab() === "analyze" ? "var(--text-primary)" : "var(--text-muted)",
             background: activeTab() === "analyze" ? "var(--bg-base)" : "transparent",
-            "border-bottom": activeTab() === "analyze" ? "2px solid var(--accent-blue)" : "2px solid transparent",
+            "border-top": "none",
+            "border-left": "none",
+            "border-right": "none",
+            "border-bottom": activeTab() === "analyze" ? "2px solid var(--accent-primary)" : "2px solid transparent",
+            cursor: "pointer",
           }}
           onClick={() => setActiveTab("analyze")}
+          title="Security & AI Review"
         >
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
             <path d="M9 12l2 2 4-4" />
           </svg>
-          Analyze
+          <span class="truncate">Review</span>
         </button>
       </div>
 
       {/* Panel content */}
-      <div class={`min-h-0 flex-1 ${activeTab() === "git" ? "overflow-hidden flex flex-col" : "overflow-y-auto"}`}>
+      <div class={`min-h-0 flex-1 ${activeTab() === "git" || activeTab() === "search" ? "overflow-hidden flex flex-col" : "overflow-y-auto"}`}>
+        <Show when={activeTab() === "search"}>
+          <SearchPanel />
+        </Show>
         <Show when={activeTab() === "files"}>
           <Show when={projectRoot()}>
             <div
@@ -1013,54 +1052,127 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
             {/* Divider */}
             <div style={{ height: "1px", background: "var(--border-default)" }}></div>
 
-            {/* AI Code Review Section */}
+            {/* AI Code Review Section — wired to streaming ai_review_code */}
             <div class="flex flex-col gap-2">
               <div class="flex items-center justify-between">
                 <h3 class="text-sm font-medium" style={{ color: "var(--text-primary)" }}>AI Code Review</h3>
+                <Show when={stagedFiles().length > 0}>
+                  <span
+                    class="px-2 py-0.5 rounded-full text-[10px] font-medium"
+                    style={{ background: "color-mix(in srgb, var(--accent-blue) 15%, transparent)", color: "var(--accent-blue)" }}
+                  >
+                    {stagedFiles().length} staged
+                  </span>
+                </Show>
               </div>
 
               <p class="text-xs" style={{ color: "var(--text-muted)" }}>
-                Analyze staged changes for bugs, performance issues, and improvements.
+                Analyze staged git changes for bugs, security risks, performance issues, and improvements.
               </p>
 
-              <Show when={stagedFiles().length > 0}>
-                <div class="text-xs" style={{ color: "var(--text-secondary)" }}>
-                  <span class="font-medium">{stagedFiles().length} file(s) staged</span>
-                </div>
-              </Show>
-
-              {/* AI Analysis - Coming Soon */}
               <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled
-                  class="flex-1 flex items-center justify-center gap-2 py-2 rounded text-sm font-medium transition-colors"
-                  style={{
-                    background: "var(--bg-hover)",
-                    color: "var(--text-muted)",
-                    border: "1px dashed var(--border-default)",
-                    cursor: "default",
-                    opacity: "0.7",
-                  }}
+                <Show
+                  when={!isAiReviewing()}
+                  fallback={
+                    <button
+                      type="button"
+                      class="flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-colors"
+                      style={{
+                        background: "color-mix(in srgb, var(--accent-red) 15%, transparent)",
+                        color: "var(--accent-red)",
+                        border: "1px solid color-mix(in srgb, var(--accent-red) 35%, transparent)",
+                        cursor: "pointer",
+                      }}
+                      onClick={cancelAiReview}
+                    >
+                      <SpinnerIcon />
+                      Stop Review
+                    </button>
+                  }
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                    <path d="M9 12l2 2 4-4" />
-                  </svg>
-                  AI Analysis (Coming Soon)
-                </button>
+                  <button
+                    type="button"
+                    disabled={stagedFiles().length === 0}
+                    class="flex-1 flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-semibold transition-colors"
+                    style={{
+                      background: stagedFiles().length > 0 ? "var(--accent-primary)" : "var(--bg-hover)",
+                      color: stagedFiles().length > 0 ? "var(--accent-text, #fff)" : "var(--text-muted)",
+                      border: "none",
+                      cursor: stagedFiles().length > 0 ? "pointer" : "not-allowed",
+                      opacity: stagedFiles().length > 0 ? "1" : "0.65",
+                    }}
+                    onClick={handleAiReview}
+                  >
+                    <MagicWandIcon />
+                    {stagedFiles().length > 0 ? "Review Staged Changes" : "Stage files to review"}
+                  </button>
+                </Show>
               </div>
 
-              <Show when={stagedFiles().length === 0}>
-                <div class="flex flex-col items-center justify-center gap-2 py-4 text-center">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style={{ color: "var(--text-muted)" }}>
-                    <circle cx="12" cy="12" r="10" />
-                    <path d="M12 16v-4" />
-                    <path d="M12 8h.01" />
-                  </svg>
-                  <p class="text-xs" style={{ color: "var(--text-muted)" }}>
-                    AI-powered code analysis coming soon
-                  </p>
+              <Show when={aiReviewContent()}>
+                <div
+                  class="rounded-lg overflow-hidden mt-1"
+                  style={{
+                    background: "var(--bg-base)",
+                    border: "1px solid var(--border-default)",
+                  }}
+                >
+                  <div
+                    class="flex items-center justify-between px-2.5 py-1.5 text-[11px]"
+                    style={{ "border-bottom": "1px solid var(--border-muted)" }}
+                  >
+                    <button
+                      class="font-medium flex items-center gap-1"
+                      style={{ background: "transparent", border: "none", color: "var(--text-primary)", cursor: "pointer" }}
+                      onClick={() => setAiReviewExpanded(!aiReviewExpanded())}
+                    >
+                      <span>{aiReviewExpanded() ? "▾" : "▸"}</span>
+                      <span>Review Report</span>
+                    </button>
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        class="px-1.5 py-0.5 rounded text-[10px]"
+                        style={{ background: "var(--bg-hover)", color: "var(--text-secondary)", border: "none", cursor: "pointer" }}
+                        onClick={copyAiReviewToAgent}
+                        title="Copy review to clipboard"
+                      >
+                        Copy
+                      </button>
+                      <button
+                        class="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                        style={{
+                          background: "color-mix(in srgb, var(--accent-primary) 16%, transparent)",
+                          color: "var(--accent-primary)",
+                          border: "none",
+                          cursor: "pointer",
+                        }}
+                        onClick={() => {
+                          showPanel("agent");
+                          dispatchToAgent(
+                            `Please address the valid issues identified in this AI code review of my staged changes:\n\n${aiReviewContent()}`,
+                            { files: aiReviewFiles() },
+                            false
+                          );
+                        }}
+                        title="Send review findings to Agent"
+                      >
+                        Fix with Agent
+                      </button>
+                    </div>
+                  </div>
+                  <Show when={aiReviewExpanded()}>
+                    <pre
+                      class="p-2.5 m-0 whitespace-pre-wrap text-[11px] overflow-y-auto selectable-text"
+                      style={{
+                        color: "var(--text-secondary)",
+                        "max-height": "300px",
+                        "line-height": "1.55",
+                        "font-family": "var(--font-sans)",
+                      }}
+                    >
+                      {aiReviewContent()}
+                    </pre>
+                  </Show>
                 </div>
               </Show>
             </div>

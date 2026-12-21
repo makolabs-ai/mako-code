@@ -336,8 +336,27 @@ export async function agentStop(sessionId: string): Promise<void> {
   return invoke("agent_stop", { sessionId });
 }
 
-export async function agentApproveCommand(sessionId: string, approved: boolean): Promise<void> {
-  return invoke("agent_approve_command", { sessionId, approved });
+export async function agentApproveCommand(
+  sessionId: string,
+  approved: boolean,
+  alwaysAllow?: boolean,
+): Promise<void> {
+  return invoke("agent_approve_command", {
+    sessionId,
+    approved,
+    alwaysAllow: alwaysAllow ?? false,
+  });
+}
+
+export async function agentRevertFile(
+  conversationId: string,
+  path: string,
+): Promise<string> {
+  return invoke("agent_revert_file", { conversationId, path });
+}
+
+export async function agentRevertAll(conversationId: string): Promise<number> {
+  return invoke("agent_revert_all", { conversationId });
 }
 
 // CLIF.md project context
