@@ -1,6 +1,5 @@
 import { createSignal, onCleanup, type Accessor, type Setter } from "solid-js";
-import { settings } from "../../stores/settingsStore";
-import { getApiKey } from "../../lib/tauri";
+import { canUseWebviewSpeech, getApiKey } from "../../lib/tauri";
 import { showToast } from "../../stores/toastStore";
 import { createVoiceController, type VoiceController } from "../../lib/voice";
 import { activeLocale } from "../../lib/i18n";
@@ -21,6 +20,19 @@ export function useVoiceDictation(
       return;
     }
     if (voiceState() === "transcribing") return;
+
+    // Guard against macOS TCC SIGABRT when running as an unbundled `tauri dev` binary
+    const speechSafe = await canUseWebviewSpeech().catch(() => false);
+    if (!speechSafe) {
+      const el = getInputRef();
+      if (el) el.focus();
+      showToast(
+        "Voice mic requires the bundled Mako Code.app on macOS (dev binary is blocked by macOS TCC). Press Fn twice for instant macOS Dictation!",
+        "info",
+        6000
+      );
+      return;
+    }
 
     setVoiceBaseInput(inputValue());
     voiceCtrl = createVoiceController({

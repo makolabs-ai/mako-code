@@ -29,6 +29,10 @@ export async function readImageDataUrl(path: string): Promise<ImageDataPayload> 
   return invoke("read_image_data_url", { path });
 }
 
+export async function canUseWebviewSpeech(): Promise<boolean> {
+  return invoke("can_use_webview_speech");
+}
+
 export async function writeFile(path: string, content: string): Promise<void> {
   return invoke("write_file", { path, content });
 }

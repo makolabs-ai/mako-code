@@ -108,6 +108,7 @@ pub fn run() {
             commands::fs::read_dir,
             commands::fs::read_file,
             commands::fs::read_image_data_url,
+            commands::fs::can_use_webview_speech,
             commands::fs::write_file,
             commands::fs::create_file,
             commands::fs::create_dir,

@@ -328,3 +328,24 @@ pub async fn read_image_data_url(path: String) -> Result<ImageDataPayload, Strin
     .await
     .map_err(|e| format!("Image load task failed: {}", e))?
 }
+
+/// Returns true when WebKit SpeechRecognition / getUserMedia can safely run
+/// without macOS TCC aborting the process with SIGABRT.
+/// On macOS, TCC checks the Info.plist of the responsible app bundle; bare
+/// `cargo run` / `tauri dev` binaries inherit the parent terminal/IDE's
+/// responsible-process identity (which lacks NSSpeechRecognitionUsageDescription),
+/// causing an immediate kernel SIGABRT. Bundled `.app` builds pass TCC cleanly.
+#[tauri::command]
+pub fn can_use_webview_speech() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().contains(".app/Contents/MacOS/"))
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
