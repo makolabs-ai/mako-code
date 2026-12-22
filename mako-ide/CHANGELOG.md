@@ -1,3 +1,10 @@
+## [1.77.2](https://github.com/makolabs-ai/mako-code/compare/v1.77.1...v1.77.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **voice:** prevent macOS TCC SIGABRT in unbundled dev binary ([70d6c68](https://github.com/makolabs-ai/mako-code/commit/70d6c684fa5983710c4ffd9888794da4e8fee921))
+
 ## [1.77.1](https://github.com/makolabs-ai/mako-code/compare/v1.77.0...v1.77.1) (2026-12-22)
 
 
