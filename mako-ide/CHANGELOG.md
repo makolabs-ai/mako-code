@@ -1,3 +1,10 @@
+# [1.76.0](https://github.com/makolabs-ai/mako-code/compare/v1.75.0...v1.76.0) (2026-12-22)
+
+
+### Features
+
+* **mako-ide:** add Debug tab, live command & reasoning streaming, voice input, file icons & async fs/harness fixes ([9ebf68d](https://github.com/makolabs-ai/mako-code/commit/9ebf68d9a901fd227988ead7b753667dab255be7))
+
 # [1.75.0](https://github.com/makolabs-ai/mako-code/compare/v1.74.0...v1.75.0) (2026-12-21)
 
 
