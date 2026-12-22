@@ -15,6 +15,7 @@ import {
   initAgentListeners,
   restoreAgentHistory,
   queuedMessages,
+  setQueuedMessages,
   pendingAgentDispatch,
   setPendingAgentDispatch,
   activeAgentTab,
@@ -501,6 +502,45 @@ const AgentChatPanel: Component = () => {
     return all.slice(-count);
   });
 
+  // Group consecutive tool_call messages into a single sleek collapsible "Steps" accordion
+  type RenderItem =
+    | { kind: "single"; msg: (typeof agentMessages)[number] }
+    | { kind: "tool_group"; id: string; msgs: (typeof agentMessages)[number][] };
+
+  const groupedVisibleMessages = createMemo<RenderItem[]>(() => {
+    const list = visibleMessages();
+    const out: RenderItem[] = [];
+    let currentTools: (typeof agentMessages)[number][] = [];
+
+    const flushTools = () => {
+      if (currentTools.length === 0) return;
+      if (currentTools.length === 1) {
+        out.push({ kind: "single", msg: currentTools[0] });
+      } else {
+        out.push({
+          kind: "tool_group",
+          id: currentTools[0].id,
+          msgs: currentTools,
+        });
+      }
+      currentTools = [];
+    };
+
+    for (const m of list) {
+      if (m.role === "tool_result") continue;
+      if (m.role === "tool_call") {
+        currentTools.push(m);
+      } else {
+        flushTools();
+        out.push({ kind: "single", msg: m });
+      }
+    }
+    flushTools();
+    return out;
+  });
+
+  const [expandedGroups, setExpandedGroups] = createSignal<Record<string, boolean>>({});
+
   // Number of older messages not currently visible
   const hiddenCount = createMemo(() => {
     const total = agentMessages.length;
@@ -643,18 +683,28 @@ const AgentChatPanel: Component = () => {
     setIsUserScrolledUp(!atBottom);
   }
 
-  // Scroll to bottom programmatically
+  // Scroll to bottom programmatically — wait for DOM paint so newly added user bubbles are fully visible
   function scrollToBottom(smooth = true) {
-    if (messagesEndRef) {
-      messagesEndRef.scrollIntoView({ behavior: smooth ? "smooth" : "instant" });
-    }
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (scrollContainerRef) {
+          scrollContainerRef.scrollTo({
+            top: scrollContainerRef.scrollHeight,
+            behavior: smooth ? "smooth" : "instant",
+          });
+        } else if (messagesEndRef) {
+          messagesEndRef.scrollIntoView({ behavior: smooth ? "smooth" : "instant", block: "end" });
+        }
+      });
+    });
   }
 
-  // Auto-scroll on new messages — only if user hasn't scrolled up
+  // Auto-scroll on new messages or live reasoning — only if user hasn't scrolled up
   createEffect(() => {
     const _len = agentMessages.length;
+    const _thinking = agentThinking().length;
     if (!isUserScrolledUp()) {
-      scrollToBottom();
+      scrollToBottom(_len > 0 && _thinking === 0);
     }
   });
 
@@ -717,6 +767,8 @@ const AgentChatPanel: Component = () => {
 
     setInputValue("");
     if (inputRef) inputRef.style.height = "auto";
+    setIsUserScrolledUp(false);
+    scrollToBottom(false);
     const ctx = buildContext();
     setContextFiles([]);
     const imagesToSend = imgs.slice();
@@ -1066,16 +1118,106 @@ const AgentChatPanel: Component = () => {
               Load {Math.min(BATCH_SIZE, hiddenCount())} older messages ({hiddenCount()} hidden)
             </button>
           </Show>
-          <For each={visibleMessages()}>
-            {(msg) => (
-              <ChatMessage
-                message={msg}
-                pendingCommand={pendingCommand}
-                onApprove={async (sid, approved, alwaysAllow) => {
-                  setPendingCommand(null);
-                  await agentApproveCommand(sid, approved, alwaysAllow);
-                }}
-              />
+          <For each={groupedVisibleMessages()}>
+            {(item) => (
+              <Show
+                when={item.kind === "tool_group"}
+                fallback={
+                  <ChatMessage
+                    message={(item as { kind: "single"; msg: any }).msg}
+                    pendingCommand={pendingCommand}
+                    onApprove={async (sid, approved, alwaysAllow) => {
+                      setPendingCommand(null);
+                      await agentApproveCommand(sid, approved, alwaysAllow);
+                    }}
+                  />
+                }
+              >
+                {(() => {
+                  const grp = item as { kind: "tool_group"; id: string; msgs: any[] };
+                  const hasRunning = () =>
+                    grp.msgs.some(
+                      (m) =>
+                        m.toolCalls?.[0]?.status === "running" ||
+                        m.status === "pending" ||
+                        (pendingCommand()?.toolCallId && m.toolCallId === pendingCommand()?.toolCallId)
+                    );
+                  const isOpen = () => hasRunning() || !!expandedGroups()[grp.id];
+                  const totalMs = () =>
+                    grp.msgs.reduce((acc, m) => acc + (m.toolCalls?.[0]?.durationMs || 0), 0);
+                  const errCnt = () =>
+                    grp.msgs.filter((m) => m.toolCalls?.[0]?.status === "error" || m.status === "error").length;
+                  const summaryNames = () => {
+                    const names = Array.from(new Set(grp.msgs.map((m) => m.toolName).filter(Boolean)));
+                    return names.slice(0, 3).join(", ") + (names.length > 3 ? ` +${names.length - 3}` : "");
+                  };
+                  return (
+                    <div
+                      class="rounded-lg overflow-hidden my-1"
+                      style={{
+                        border: "1px solid var(--border-muted)",
+                        background: "var(--bg-surface)",
+                      }}
+                    >
+                      <button
+                        class="w-full flex items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px]"
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          cursor: "pointer",
+                          color: "var(--text-secondary)",
+                        }}
+                        onClick={() =>
+                          setExpandedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))
+                        }
+                      >
+                        <span
+                          class={`shrink-0 rounded-full ${hasRunning() ? "animate-pulse" : ""}`}
+                          style={{
+                            width: "6px",
+                            height: "6px",
+                            background: hasRunning()
+                              ? "var(--accent-yellow)"
+                              : errCnt() > 0
+                                ? "var(--accent-red)"
+                                : "var(--accent-green)",
+                          }}
+                        />
+                        <span class="font-semibold" style={{ color: "var(--text-primary)" }}>
+                          {hasRunning() ? `Working · ${grp.msgs.length} steps` : `${grp.msgs.length} steps`}
+                        </span>
+                        <span class="truncate flex-1" style={{ color: "var(--text-muted)" }}>
+                          {summaryNames()}
+                        </span>
+                        <Show when={totalMs() > 0}>
+                          <span class="shrink-0 text-[10px]" style={{ color: "var(--text-muted)" }}>
+                            {totalMs() < 1000 ? `${totalMs()}ms` : `${(totalMs() / 1000).toFixed(1)}s`}
+                          </span>
+                        </Show>
+                        <span class="shrink-0 text-[10px]" style={{ color: "var(--text-muted)" }}>
+                          {isOpen() ? "▴" : "▾"}
+                        </span>
+                      </button>
+                      <Show when={isOpen()}>
+                        <div class="px-2 pb-1.5 flex flex-col gap-0.5" style={{ "border-top": "1px solid var(--border-muted)" }}>
+                          <For each={grp.msgs}>
+                            {(m) => (
+                              <ChatMessage
+                                message={m}
+                                pendingCommand={pendingCommand}
+                                onApprove={async (sid, approved, alwaysAllow) => {
+                                  setPendingCommand(null);
+                                  await agentApproveCommand(sid, approved, alwaysAllow);
+                                }}
+                              />
+                            )}
+                          </For>
+                        </div>
+                      </Show>
+                    </div>
+                  );
+                })()}
+              </Show>
             )}
           </For>
           <Show when={agentStreaming() && (agentStatus() || agentThinking())}>
@@ -1722,6 +1864,72 @@ const AgentChatPanel: Component = () => {
                     }}
                     onClick={() => removePastedImage(idx())}
                     title="Remove image"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+
+        {/* Queued Messages Bar — visible whenever messages are queued while agent is running */}
+        <Show when={queuedMessages().length > 0}>
+          <div
+            class="mb-2 rounded-lg overflow-hidden flex flex-col gap-1 p-1.5"
+            style={{
+              background: "color-mix(in srgb, var(--accent-primary) 8%, var(--bg-surface))",
+              border: "1px solid color-mix(in srgb, var(--accent-primary) 26%, var(--border-muted))",
+            }}
+          >
+            <div class="flex items-center justify-between px-1">
+              <span class="text-[10px] font-mono font-semibold uppercase tracking-wider" style={{ color: "var(--accent-primary)" }}>
+                Queued ({queuedMessages().length})
+              </span>
+              <span class="text-[10px]" style={{ color: "var(--text-muted)" }}>
+                Runs after current step · or click Send Now to steer
+              </span>
+            </div>
+            <For each={queuedMessages()}>
+              {(qMsg, idx) => (
+                <div
+                  class="flex items-center gap-1.5 px-2 py-1 rounded-md text-xs"
+                  style={{ background: "var(--bg-base)", border: "1px solid var(--border-muted)" }}
+                >
+                  <span class="truncate flex-1" style={{ color: "var(--text-primary)" }} title={qMsg}>
+                    {qMsg}
+                  </span>
+                  <button
+                    class="shrink-0 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors"
+                    style={{
+                      background: "var(--accent-primary)",
+                      color: "var(--accent-text, #fff)",
+                      border: "none",
+                      cursor: "pointer",
+                    }}
+                    onClick={async () => {
+                      const remaining = queuedMessages().filter((_, i) => i !== idx());
+                      setQueuedMessages(remaining);
+                      setIsUserScrolledUp(false);
+                      scrollToBottom(false);
+                      await forcePushAgent(qMsg, buildContext());
+                    }}
+                    title="Interrupt current run and send this message now"
+                  >
+                    Send Now
+                  </button>
+                  <button
+                    class="shrink-0 px-1 py-0.5 rounded text-[10px]"
+                    style={{
+                      background: "transparent",
+                      color: "var(--text-muted)",
+                      border: "none",
+                      cursor: "pointer",
+                    }}
+                    onClick={() => {
+                      setQueuedMessages((prev) => prev.filter((_, i) => i !== idx()));
+                    }}
+                    title="Remove from queue"
                   >
                     ✕
                   </button>

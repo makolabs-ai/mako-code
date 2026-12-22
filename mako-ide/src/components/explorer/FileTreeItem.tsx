@@ -3,6 +3,7 @@ import type { FileEntry } from "../../types/files";
 import { openFile, toggleDir, isDirExpanded, loadDirectory, refreshFileTree, openPreview } from "../../stores/fileStore";
 import { renameEntry, deleteEntry, createFile, createDir, revealPath } from "../../lib/tauri";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
+import { FileIcon } from "../ui/FileIcon";
 
 function getExtensionColor(ext: string | null): string {
   if (!ext) return "#6b7280"; // gray
@@ -358,15 +359,10 @@ const FileTreeItem: Component<FileTreeItemProps> = (props) => {
         <Show when={!props.entry.is_dir}>
           {/* Spacer for alignment with folders */}
           <span class="shrink-0" style={{ width: "16px" }} />
-          {/* File type color dot */}
-          <span
-            class="shrink-0 rounded-full mr-1.5"
-            style={{
-              width: "8px",
-              height: "8px",
-              background: getExtensionColor(props.entry.extension),
-            }}
-          />
+          {/* Colored language/file-type icon */}
+          <span class="flex items-center justify-center shrink-0 mr-1.5" style={{ width: "14px", height: "14px" }}>
+            <FileIcon name={props.entry.name} size={13} />
+          </span>
         </Show>
 
         {/* Name — editable when renaming */}

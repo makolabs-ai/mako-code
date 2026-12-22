@@ -244,6 +244,11 @@ async function initAgentListeners() {
   // INSTANT FEEDBACK: Show tool badge immediately when name arrives (before arguments stream)
   unlisteners.push(
     await appWindow.listen<{ name: string; index: number }>("agent_tool_start", (event) => {
+      // Flush any buffered assistant text BEFORE inserting a tool call so sentences never split!
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        flushBuffer();
+      }
       const { name } = event.payload;
       
       setAgentMessages(
@@ -280,6 +285,11 @@ async function initAgentListeners() {
 
   unlisteners.push(
     await appWindow.listen<{ id: string; name: string; arguments: string }>("agent_tool_call", (event) => {
+      // Flush any buffered assistant text BEFORE inserting a tool call so sentences never split!
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        flushBuffer();
+      }
       const { id, name, arguments: argsStr } = event.payload;
       let args: Record<string, unknown> = {};
       try {
@@ -871,6 +881,7 @@ export {
   restoreAgentHistory,
   clearAgentState,
   queuedMessages,
+  setQueuedMessages,
   pendingAgentDispatch,
   setPendingAgentDispatch,
   dispatchToAgent,

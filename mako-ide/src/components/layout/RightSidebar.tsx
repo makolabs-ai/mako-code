@@ -303,7 +303,7 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
             <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z" />
             <polyline points="13 2 13 9 20 9" />
           </svg>
-          <span class="truncate">Files</span>
+          <Show when={activeTab() === "files"}><span class="truncate">Files</span></Show>
         </button>
         <button
           class="flex-1 flex items-center justify-center gap-1 px-1 font-medium transition-colors text-[11px] min-w-0"
@@ -322,7 +322,7 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
             <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
-          <span class="truncate">Search</span>
+          <Show when={activeTab() === "search"}><span class="truncate">Search</span></Show>
         </button>
         <button
           class="flex-1 flex items-center justify-center gap-1 px-1 font-medium transition-colors text-[11px] min-w-0"
@@ -342,7 +342,7 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
           title="Source Control"
         >
           <GitBranchIcon />
-          <span class="truncate">Git</span>
+          <Show when={activeTab() === "git"}><span class="truncate">Git</span></Show>
           <Show when={changedFiles.length > 0}>
             <span
               class="flex items-center justify-center rounded-full shrink-0"
@@ -378,7 +378,7 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
             <path d="M9 12l2 2 4-4" />
           </svg>
-          <span class="truncate">Review</span>
+          <Show when={activeTab() === "analyze"}><span class="truncate">Review</span></Show>
         </button>
         <button
           class="flex-1 flex items-center justify-center gap-1 px-1 font-medium transition-colors text-[11px] min-w-0"
@@ -398,7 +398,7 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
             <polyline points="4 17 10 11 4 5" />
             <line x1="12" y1="19" x2="20" y2="19" />
           </svg>
-          <span class="truncate">Debug</span>
+          <Show when={activeTab() === "debug"}><span class="truncate">Debug</span></Show>
           <Show when={debugEvents.some((e) => e.status === "running")}>
             <span class="rounded-full animate-pulse shrink-0" style={{ width: "6px", height: "6px", background: "var(--accent-yellow)" }} />
           </Show>
@@ -406,7 +406,7 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
       </div>
 
       {/* Panel content */}
-      <div class={`min-h-0 flex-1 ${activeTab() === "git" || activeTab() === "search" || activeTab() === "debug" ? "overflow-hidden flex flex-col" : "overflow-y-auto"}`}>
+      <div class={`min-h-0 flex-1 ${activeTab() === "files" || activeTab() === "git" || activeTab() === "search" || activeTab() === "debug" ? "overflow-hidden flex flex-col" : "overflow-y-auto"}`}>
         <Show when={activeTab() === "debug"}>
           <DebugPanel />
         </Show>
