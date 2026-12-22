@@ -1,3 +1,10 @@
+## [1.76.1](https://github.com/makolabs-ai/mako-code/compare/v1.76.0...v1.76.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **mako-ide:** fix Files scrollbars, 5-tab bar, FileTree icons, Queue bar, Steps accordion & chat auto-scroll ([952fc1e](https://github.com/makolabs-ai/mako-code/commit/952fc1e6e79578781d0145ffbc88e9262507c672))
+
 # [1.76.0](https://github.com/makolabs-ai/mako-code/compare/v1.75.0...v1.76.0) (2026-12-22)
 
 
