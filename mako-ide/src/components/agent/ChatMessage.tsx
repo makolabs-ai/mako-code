@@ -762,23 +762,25 @@ const ChatMessage: Component<{
             >
               {reason === "overflow" ? (
                 <>
-                  The model rejected the last request as too large. Clif
-                  summarized earlier turns and retried — nothing was lost from
-                  the conversation UI, only from what the model sees going
+                  The model rejected the last request as too large. Mako Code
+                  performed an epoch compaction and retried. Nothing was lost
+                  from the conversation UI, only from what the model sees going
                   forward.
                 </>
               ) : (
                 <>
-                  This chat grew past Clif's auto-compact threshold
+                  This chat grew past Mako Code's model-aware auto-compact
+                  threshold
                   {typeof data.threshold === "number" && data.threshold > 0 ? (
                     <>
                       {" "}
                       (~{fmt(data.threshold as number)} tokens)
                     </>
                   ) : null}
-                  . Older tool results and turns were summarized to keep the
-                  model responsive and to stay inside the provider's context
-                  window. Your messages above still show the full history.
+                  . Earlier turns and tool findings were distilled into a
+                  structured handoff to keep attention sharp and stay inside the
+                  context window. Your messages above still show the full
+                  history.
                 </>
               )}
             </div>
@@ -801,7 +803,7 @@ const ChatMessage: Component<{
                   "font-size": `${fontSize() - 3}px`,
                 }}
               >
-                Clif uses a Claude-Code-style tiered compaction:
+                Mako Code uses cache-friendly epoch compaction:
                 <ol
                   style={{
                     "padding-left": "18px",
@@ -809,19 +811,23 @@ const ChatMessage: Component<{
                     "list-style": "decimal",
                   }}
                 >
-                  <li>Keep the system prompt and the last eight messages verbatim.</li>
                   <li>
-                    Stub out old tool results beyond that window so the model
-                    still sees the shape of the conversation but not the bulky
-                    outputs.
+                    Stay strictly append-only until the active model's token
+                    threshold is hit so KV prefix caching stays hot across turns.
                   </li>
                   <li>
-                    Write a one-paragraph summary of the compacted turns and
-                    insert it in place so the thread still reads continuously.
+                    Keep the static system prompt untouched and preserve a
+                    token-budgeted recent tail on a clean turn boundary.
+                  </li>
+                  <li>
+                    Distill earlier turns and condensed tool outputs into a
+                    structured handoff (goals, exact numbers/findings, files
+                    touched, decisions, and next steps) so the thread continues
+                    seamlessly.
                   </li>
                 </ol>
-                Your visible chat above is unchanged — this only affects what
-                the model sees on the next request.
+                Your visible chat above is unchanged; this only affects what the
+                model sees on the next request.
               </div>
             </details>
           </div>

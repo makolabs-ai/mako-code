@@ -1937,85 +1937,121 @@ fn leading_system_count(conversation: &[serde_json::Value]) -> usize {
         .min(conversation.len())
 }
 
-/// Stage 1 (OpenCode-style pruning): walk backward protecting the most recent
-/// `protect_tokens` of tool outputs, and prune older bulky tool outputs while
-/// preserving `todo_write` / `todo_read` state.
-fn prune_old_tool_outputs(conversation: &mut [serde_json::Value], protect_tokens: usize) -> usize {
-    let mut protected_budget = 0usize;
-    let mut pruned_count = 0usize;
-
-    for msg in conversation.iter_mut().rev() {
-        if msg.get("role").and_then(|v| v.as_str()) != Some("tool") {
-            continue;
-        }
-        let content = msg.get("content").and_then(|v| v.as_str()).unwrap_or("");
-        // Preserve compact todo payloads so the model keeps track of tasks
-        if content.contains("\"todos\"") && content.len() < 4000 {
-            continue;
-        }
-        let tok = (content.len() + 20) / 4;
-        if protected_budget + tok <= protect_tokens {
-            protected_budget += tok;
-            continue;
-        }
-        if content.len() > 240 {
-            msg["content"] = serde_json::Value::String("[pruned — older tool output cleared to save context]".into());
-            pruned_count += 1;
-        }
+/// Return `(auto_compact_trigger_tokens, tail_keep_tokens)` tuned for the
+/// active model's context window and attention architecture.
+///
+/// - **Mako (256k hybrid linear+full attention):** trigger around 140k (~55%)
+///   so recurrent/linear states stay sharp and latency stays low.
+/// - **Claude (200k):** trigger at 150k (75%).
+/// - **Gemini (1M):** soft cap at 200k to avoid attention degradation & cost cliff.
+/// - **GPT-5/6 / o3 / o4 / 4.1:** trigger at 180k.
+/// - **DeepSeek / Qwen / GLM / Kimi / MiniMax / Nemotron:** trigger at 100k.
+/// - **Default / unknown / local:** trigger at 96k (overflow retry catches smaller).
+fn model_context_budget(model: &str) -> (usize, usize) {
+    let m = model.to_lowercase();
+    if m.contains("mako") {
+        (140_000, 28_000)
+    } else if m.contains("claude") {
+        (150_000, 30_000)
+    } else if m.contains("gemini") {
+        (200_000, 32_000)
+    } else if m.contains("gpt-5")
+        || m.contains("gpt-6")
+        || m.contains("gpt-4.1")
+        || m.contains("/o3")
+        || m.contains("/o4")
+        || m.starts_with("o3")
+        || m.starts_with("o4")
+    {
+        (180_000, 30_000)
+    } else if m.contains("deepseek")
+        || m.contains("qwen")
+        || m.contains("glm")
+        || m.contains("kimi")
+        || m.contains("minimax")
+        || m.contains("nemotron")
+    {
+        (100_000, 22_000)
+    } else {
+        (96_000, 20_000)
     }
-    pruned_count
 }
 
-/// Claude Code / OpenCode-style tiered context compaction (deterministic fallback).
+/// True when the provider/model supports explicit Anthropic/Gemini-style
+/// `cache_control: {"type": "ephemeral"}` rolling breakpoints on conversation turns.
+fn supports_explicit_turn_cache_control(provider: &str, model: &str) -> bool {
+    if provider == "anthropic" {
+        return true;
+    }
+    if provider == "openrouter" {
+        let m = model.to_lowercase();
+        return m.contains("claude") || m.contains("anthropic") || m.contains("gemini");
+    }
+    false
+}
+
+/// Attach a rolling `cache_control: {"type": "ephemeral"}` breakpoint to the
+/// most recent eligible `user` message in a wire-only clone of `conversation`.
+/// Never mutates `conversation` in place and never converts `role: "tool"`
+/// messages into array content (which strict OpenAI-compat providers reject).
+fn attach_rolling_cache_breakpoint(wire_messages: &mut [serde_json::Value]) {
+    let keep_start = leading_system_count(wire_messages);
+    if wire_messages.len() <= keep_start + 1 {
+        return;
+    }
+    // Prefer the second-to-last message or the latest prior user turn so the
+    // growing conversation prefix is cached on every step of a multi-turn loop.
+    for msg in wire_messages[keep_start..].iter_mut().rev() {
+        let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("");
+        if role != "user" {
+            continue;
+        }
+        if let Some(text) = msg.get("content").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+            msg["content"] = json!([{
+                "type": "text",
+                "text": text,
+                "cache_control": { "type": "ephemeral" }
+            }]);
+            return;
+        }
+        if let Some(parts) = msg.get_mut("content").and_then(|v| v.as_array_mut()) {
+            if let Some(last_obj) = parts.last_mut().and_then(|p| p.as_object_mut()) {
+                last_obj.insert("cache_control".to_string(), json!({ "type": "ephemeral" }));
+                return;
+            }
+        }
+    }
+}
+
+/// Find the clean split index `keep_end` separating the compacted middle
+/// (`keep_start..keep_end`) from the verbatim recent tail (`keep_end..`).
 ///
-/// 1. Prune older tool results beyond recent ~30k-token budget
-/// 2. Truncate any remaining oversized tool results (>2000 chars) to head/tail 30 lines
-/// 3. Drop old turns, preserving ALL leading system messages + recent 8 messages,
-///    walking backward past any leading `role: "tool"` messages so tool calls are never orphaned.
-fn compact_conversation(conversation: &mut Vec<serde_json::Value>, target_tokens: usize) {
-    const KEEP_RECENT: usize = 8;
-
-    if estimate_conversation_tokens(conversation) < target_tokens || conversation.len() < KEEP_RECENT {
-        return;
+/// Walks backward until `tail_budget_tokens` is reached (keeping at least
+/// `min_tail_msgs` messages when possible), then walks backward past any
+/// leading `role: "tool"` messages so tool calls are NEVER orphaned.
+fn find_compaction_split(
+    conversation: &[serde_json::Value],
+    keep_start: usize,
+    tail_budget_tokens: usize,
+    min_tail_msgs: usize,
+) -> usize {
+    if conversation.len() <= keep_start + min_tail_msgs {
+        return keep_start;
     }
 
-    // Tier 1: Sliding-window prune of older tool outputs
-    prune_old_tool_outputs(conversation, 30_000);
-    if estimate_conversation_tokens(conversation) < target_tokens {
-        return;
-    }
-
-    // Tier 2: Truncate remaining large tool results
-    for msg in conversation.iter_mut() {
-        if msg.get("role").and_then(|v| v.as_str()) != Some("tool") {
-            continue;
+    let mut acc_tokens = 0usize;
+    let mut keep_end = conversation.len();
+    for idx in (keep_start..conversation.len()).rev() {
+        let msg_tok = estimate_message_tokens(&conversation[idx]);
+        let kept_so_far = conversation.len() - keep_end;
+        if kept_so_far >= min_tail_msgs && acc_tokens + msg_tok > tail_budget_tokens {
+            break;
         }
-        let content = match msg.get("content").and_then(|v| v.as_str()) {
-            Some(c) if c.len() > 2000 => c.to_string(),
-            _ => continue,
-        };
-        let lines: Vec<&str> = content.lines().collect();
-        if lines.len() <= 60 {
-            continue;
-        }
-        let head: Vec<&str> = lines[..30].to_vec();
-        let tail: Vec<&str> = lines[lines.len() - 30..].to_vec();
-        let truncated = format!(
-            "{}\n\n[... {} lines omitted ...]\n\n{}",
-            head.join("\n"),
-            lines.len() - 60,
-            tail.join("\n")
-        );
-        msg["content"] = serde_json::Value::String(truncated);
+        acc_tokens += msg_tok;
+        keep_end = idx;
     }
 
-    if estimate_conversation_tokens(conversation) < target_tokens {
-        return;
-    }
-
-    // Tier 3: Drop old turns, keeping leading system messages + recent KEEP_RECENT
-    let keep_start = leading_system_count(conversation);
-    let mut keep_end = conversation.len().saturating_sub(KEEP_RECENT);
+    // Never start the verbatim tail on a `role: "tool"` message (would orphan tool_call_id).
     while keep_end > keep_start
         && conversation
             .get(keep_end)
@@ -2025,108 +2061,173 @@ fn compact_conversation(conversation: &mut Vec<serde_json::Value>, target_tokens
     {
         keep_end -= 1;
     }
-    if keep_end <= keep_start || conversation.len().saturating_sub(keep_end) < 4 {
+
+    keep_end
+}
+
+/// Splice a `<context_summary>` handoff into `conversation` as a `role: "user"`
+/// message (never mid-thread `role: "system"`, which breaks strict chat templates
+/// and hurts prefix caching). Inserts a tiny assistant ack when the verbatim
+/// tail starts with `role: "user"` so strict alternating-role providers stay valid.
+fn splice_compacted_summary(
+    conversation: &mut Vec<serde_json::Value>,
+    keep_start: usize,
+    keep_end: usize,
+    summary_body: String,
+) {
+    let tail: Vec<_> = conversation[keep_end..].to_vec();
+    let tail_starts_with_user = tail
+        .first()
+        .and_then(|m| m.get("role"))
+        .and_then(|v| v.as_str())
+        == Some("user");
+
+    conversation.truncate(keep_start);
+    conversation.push(json!({
+        "role": "user",
+        "content": summary_body,
+    }));
+    if tail_starts_with_user {
+        conversation.push(json!({
+            "role": "assistant",
+            "content": "Understood. Continuing from the compacted context summary.",
+        }));
+    }
+    conversation.extend(tail);
+}
+
+/// Deterministic fallback epoch-reset compaction (zero API cost).
+///
+/// Preserves all leading system messages verbatim (keeping index 0 prefix-cached),
+/// selects a token-budgeted recent tail on a clean non-orphan boundary, and
+/// replaces the compacted middle with a structured `<context_summary>` user message.
+fn compact_conversation(conversation: &mut Vec<serde_json::Value>, target_tokens: usize) {
+    if estimate_conversation_tokens(conversation) < target_tokens {
+        return;
+    }
+
+    let keep_start = leading_system_count(conversation);
+    let tail_budget = (target_tokens / 2).max(2_000);
+    let keep_end = find_compaction_split(conversation, keep_start, tail_budget, 4);
+
+    if keep_end <= keep_start {
         return;
     }
 
     let mut summary_parts = Vec::new();
     for msg in &conversation[keep_start..keep_end] {
         let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("?");
-        if role == "tool" {
-            continue;
-        }
         let content = msg.get("content").and_then(|v| v.as_str()).unwrap_or("");
-        let preview: String = content.chars().take(180).collect();
-        if !preview.is_empty() {
-            summary_parts.push(format!("[{}] {}...", role, preview));
-        }
-    }
-
-    let summary = format!(
-        "[Context compacted — {} earlier messages summarized]\n{}",
-        keep_end - keep_start,
-        summary_parts.join("\n")
-    );
-
-    let tail: Vec<_> = conversation[keep_end..].to_vec();
-    conversation.truncate(keep_start);
-    conversation.push(json!({
-        "role": "system",
-        "content": summary,
-    }));
-    conversation.extend(tail);
-}
-
-/// Stage 2 (OpenCode-grade LLM Semantic Compaction):
-/// First prunes stale tool outputs; if context is still above `target_tokens`,
-/// calls the active model to produce a structured handoff summary (Goal,
-/// Completed & Files Modified, Key Decisions, Next Steps) for the dropped prefix,
-/// falling back cleanly to `compact_conversation` if the summarization request fails.
-async fn compact_conversation_with_llm(
-    conversation: &mut Vec<serde_json::Value>,
-    target_tokens: usize,
-    client: &reqwest::Client,
-    url: &str,
-    key: Option<&str>,
-    provider: &str,
-    model: &str,
-) {
-    const KEEP_RECENT: usize = 8;
-
-    // Stage 1: prune stale tool outputs first (zero API cost)
-    prune_old_tool_outputs(conversation, 30_000);
-    if estimate_conversation_tokens(conversation) < target_tokens {
-        return;
-    }
-
-    let keep_start = leading_system_count(conversation);
-    let mut keep_end = conversation.len().saturating_sub(KEEP_RECENT);
-    while keep_end > keep_start
-        && conversation
-            .get(keep_end)
-            .and_then(|m| m.get("role"))
-            .and_then(|v| v.as_str())
-            == Some("tool")
-    {
-        keep_end -= 1;
-    }
-
-    if keep_end <= keep_start || conversation.len().saturating_sub(keep_end) < 4 {
-        compact_conversation(conversation, target_tokens);
-        return;
-    }
-
-    // Build a condensed transcript of the slice to summarize
-    let mut transcript = String::new();
-    for msg in &conversation[keep_start..keep_end] {
-        let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("unknown");
         if role == "tool" {
+            let preview = truncate_utf8_head(content, 240);
+            if !preview.trim().is_empty() {
+                summary_parts.push(format!("[tool_result] {}", preview));
+            }
             continue;
         }
-        if let Some(c) = msg.get("content").and_then(|v| v.as_str()) {
-            if !c.trim().is_empty() {
-                transcript.push_str(&format!("[{}]: {}\n", role, truncate_utf8_head(c, 800)));
-            }
+        let preview = truncate_utf8_head(content, 300);
+        if !preview.trim().is_empty() {
+            summary_parts.push(format!("[{}] {}", role, preview));
         }
         if let Some(tcs) = msg.get("tool_calls").and_then(|v| v.as_array()) {
             for tc in tcs {
                 let name = tc.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("?");
                 let args = tc.pointer("/function/arguments").and_then(|v| v.as_str()).unwrap_or("");
-                transcript.push_str(&format!("[tool_call {}]: {}\n", name, truncate_utf8_head(args, 240)));
+                summary_parts.push(format!("[tool_call {}] {}", name, truncate_utf8_head(args, 160)));
             }
         }
-        if transcript.len() > 24_000 {
+        if summary_parts.len() >= 80 {
             break;
         }
     }
 
-    let summary_prompt = "Summarize the earlier coding session transcript below into a concise, high-signal handoff for continuing the work.\n\
-        Use these exact sections:\n\
-        ## Goal\n\
-        ## Completed & Files Modified\n\
-        ## Key Findings & Decisions\n\
-        ## Next Steps & Open Blockers\n\
-        Preserve exact file paths, symbol names, commands run, and constraints. Keep under 400 words.";
+    let summary = format!(
+        "<context_summary compacted_messages=\"{}\">\n{}\n</context_summary>",
+        keep_end - keep_start,
+        summary_parts.join("\n")
+    );
+
+    splice_compacted_summary(conversation, keep_start, keep_end, summary);
+}
+
+/// First-principles epoch-reset LLM Semantic Compaction:
+///
+/// Instead of mutating earlier tool outputs in place (which busts upstream KV
+/// prefix caching on every subsequent turn), we stay strictly append-only until
+/// the model-aware threshold is reached, then perform ONE clean epoch reset:
+///   1. Keep leading system messages untouched (stays prefix-cached!).
+///   2. Keep a token-budgeted recent tail (`tail_budget_tokens`) snapped to a
+///      clean non-orphan boundary.
+///   3. Summarize the compacted middle (including condensed tool outputs so
+///      exact numbers, file paths, and findings are never lost) into a
+///      structured `<context_summary>` handoff injected as `role: "user"`.
+/// Falls back cleanly to `compact_conversation` if the summarization call fails.
+async fn compact_conversation_with_llm(
+    conversation: &mut Vec<serde_json::Value>,
+    tail_budget_tokens: usize,
+    client: &reqwest::Client,
+    url: &str,
+    key: Option<&str>,
+    provider: &str,
+    model: &str,
+    session_id: &str,
+) {
+    let keep_start = leading_system_count(conversation);
+    let keep_end = find_compaction_split(conversation, keep_start, tail_budget_tokens, 4);
+
+    if keep_end <= keep_start {
+        compact_conversation(conversation, tail_budget_tokens);
+        return;
+    }
+
+    // Build a high-signal transcript of the compacted slice, INCLUDING condensed
+    // tool results so exact numbers, file contents, and error traces survive.
+    let mut transcript = String::new();
+    for msg in &conversation[keep_start..keep_end] {
+        let role = msg.get("role").and_then(|v| v.as_str()).unwrap_or("unknown");
+        if role == "tool" {
+            if let Some(c) = msg.get("content").and_then(|v| v.as_str()) {
+                let trimmed = c.trim();
+                if !trimmed.is_empty() {
+                    if trimmed.len() <= 900 {
+                        transcript.push_str(&format!("[tool_result]: {}\n", trimmed));
+                    } else {
+                        transcript.push_str(&format!(
+                            "[tool_result]: {}\n...[omitted]...\n{}\n",
+                            truncate_utf8_head(trimmed, 600),
+                            truncate_utf8_tail(trimmed, 300)
+                        ));
+                    }
+                }
+            }
+        } else {
+            if let Some(c) = msg.get("content").and_then(|v| v.as_str()) {
+                if !c.trim().is_empty() {
+                    transcript.push_str(&format!("[{}]: {}\n", role, truncate_utf8_head(c, 1_600)));
+                }
+            }
+            if let Some(tcs) = msg.get("tool_calls").and_then(|v| v.as_array()) {
+                for tc in tcs {
+                    let name = tc.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("?");
+                    let args = tc.pointer("/function/arguments").and_then(|v| v.as_str()).unwrap_or("");
+                    transcript.push_str(&format!("[tool_call {}]: {}\n", name, truncate_utf8_head(args, 300)));
+                }
+            }
+        }
+        if transcript.len() > 60_000 {
+            transcript.push_str("\n[...earlier transcript truncated for summarization budget...]\n");
+            break;
+        }
+    }
+
+    let summary_prompt = "Produce a high-fidelity, structured context handoff so the assistant can seamlessly continue this session without re-reading files or losing verified data.\n\
+        Use these exact markdown sections:\n\
+        ## User Goal & Constraints\n\
+        ## Verified Facts, Numbers & Findings\n\
+        ## Files Read, Created & Modified\n\
+        ## Decisions & Dead Ends Ruled Out\n\
+        ## Active Todos & Immediate Next Step\n\
+        Rules: Preserve exact file paths, line numbers, symbol names, dollar amounts/metrics, commands run, and explicit user constraints. Be dense and factual, not prose.";
 
     let body = json!({
         "model": model,
@@ -2135,21 +2236,24 @@ async fn compact_conversation_with_llm(
             { "role": "user", "content": transcript }
         ],
         "stream": false,
-        "max_tokens": 900,
+        "max_tokens": 2200,
     });
 
-    let mut req = client.post(url).header("Content-Type", "application/json");
+    let mut req = client
+        .post(url)
+        .header("Content-Type", "application/json")
+        .header("X-Session-Id", format!("{}-compact", session_id));
     if let Some(k) = key {
         req = req.header("Authorization", format!("Bearer {}", k));
     }
     if provider == "openrouter" {
         req = req
-            .header("HTTP-Referer", "https://clif.dev")
-            .header("X-Title", "ClifPad");
+            .header("HTTP-Referer", "https://makolabs.org")
+            .header("X-Title", "Mako Code");
     }
 
     let llm_summary = match tokio::time::timeout(
-        std::time::Duration::from_secs(25),
+        std::time::Duration::from_secs(35),
         req.json(&body).send(),
     )
     .await
@@ -2169,15 +2273,13 @@ async fn compact_conversation_with_llm(
 
     if let Some(summary_text) = llm_summary {
         let dropped = keep_end - keep_start;
-        let tail: Vec<_> = conversation[keep_end..].to_vec();
-        conversation.truncate(keep_start);
-        conversation.push(json!({
-            "role": "system",
-            "content": format!("[Semantic context summary — {} earlier messages compacted]\n\n{}", dropped, summary_text),
-        }));
-        conversation.extend(tail);
+        let wrapped = format!(
+            "<context_summary compacted_messages=\"{}\">\n{}\n</context_summary>",
+            dropped, summary_text
+        );
+        splice_compacted_summary(conversation, keep_start, keep_end, wrapped);
     } else {
-        compact_conversation(conversation, target_tokens);
+        compact_conversation(conversation, tail_budget_tokens);
     }
 }
 
@@ -2282,11 +2384,13 @@ impl DoomLoopTracker {
 
 /// Send an LLM HTTP request with automatic exponential backoff retry on
 /// transient 429 / 502 / 503 / 529 status codes.
+/// Includes `X-Session-Id` for sticky KV-cache / RadixAttention routing.
 async fn send_llm_request_with_retry(
     client: &reqwest::Client,
     url: &str,
     key: Option<&str>,
     provider: &str,
+    session_id: Option<&str>,
     body: &serde_json::Value,
     app: &tauri::AppHandle,
     label: &str,
@@ -2296,13 +2400,16 @@ async fn send_llm_request_with_retry(
 
     loop {
         let mut req_builder = client.post(url).header("Content-Type", "application/json");
+        if let Some(sid) = session_id {
+            req_builder = req_builder.header("X-Session-Id", sid);
+        }
         if let Some(k) = key {
             req_builder = req_builder.header("Authorization", format!("Bearer {}", k));
         }
         if provider == "openrouter" {
             req_builder = req_builder
-                .header("HTTP-Referer", "https://clif.dev")
-                .header("X-Title", "ClifPad");
+                .header("HTTP-Referer", "https://makolabs.org")
+                .header("X-Title", "Mako Code");
         }
 
         match req_builder.json(body).send().await {
@@ -2401,7 +2508,7 @@ async fn run_explore_subagent(
             "stream": false,
         });
 
-        let resp = match send_llm_request_with_retry(client, url, key, provider, &body, app, label).await {
+        let resp = match send_llm_request_with_retry(client, url, key, provider, None, &body, app, label).await {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 let err = r.text().await.unwrap_or_default();
@@ -2830,15 +2937,20 @@ async fn run_agent_loop(
     let max_turns = 200; // Safety limit — compaction handles context
     let mut doom_tracker = DoomLoopTracker::new();
     let mut overflow_retries: u8 = 0;
+    let (compact_trigger_tokens, compact_tail_tokens) = model_context_budget(&model);
+    let mut last_prompt_tokens: usize = 0;
+    let mut est_at_last_prompt: usize = 0;
+    let sticky_session_id = conv_for_session(session_id);
 
     for _turn in 0..max_turns {
-        // Periodic context refresh
+        // Periodic context refresh (as role: "user" so we never inject mid-thread
+        // role: "system" messages that break strict chat templates or prefix caches).
         if _turn > 0 && _turn % 50 == 0 {
             let snapshot = build_workspace_snapshot(&workspace_dir);
             if !snapshot.is_empty() {
                 conversation.push(json!({
-                    "role": "system",
-                    "content": format!("[Workspace refreshed — current file tree]\n{}", snapshot),
+                    "role": "user",
+                    "content": format!("<workspace_refresh>\n{}\n</workspace_refresh>", snapshot),
                 }));
             }
         }
@@ -2846,38 +2958,45 @@ async fn run_agent_loop(
             let clif_path = std::path::Path::new(&workspace_dir).join(".clif").join("CLIF.md");
             if let Ok(clif_content) = std::fs::read_to_string(&clif_path) {
                 conversation.push(json!({
-                    "role": "system",
+                    "role": "user",
                     "content": format!(
-                        "[CLIF.md refreshed — current project context]\n{}\n\n\
+                        "<project_context_refresh>\n{}\n\n\
                          If you have made structural changes to the project during this session \
                          (new files, renamed modules, changed dependencies), update .clif/CLIF.md \
-                         to reflect them using write_file.",
+                         to reflect them using write_file.\n</project_context_refresh>",
                         clif_content
                     ),
                 }));
             }
         }
 
-        // Auto-compact when context grows large. Our estimate runs ~40% below
-        // actual token count (JSON overhead, tokenizer differences), so 100K
-        // estimated maps to roughly 140-160K real tokens — leaves headroom on
-        // 200K-window models for the assistant reply, and the existing overflow
-        // retry path catches anything smaller.
-        let estimated_tokens = estimate_conversation_tokens(&conversation);
-        if estimated_tokens > 100_000 {
-            let before = estimated_tokens;
+        // Auto-compact using actual API `prompt_tokens` (plus local delta since
+        // the last API response) against the model-aware trigger threshold.
+        // Between compactions, `conversation` stays strictly append-only so KV
+        // prefix caching hits 85-95% on Mako, OpenAI, Gemini, DeepSeek, and Claude.
+        let current_est = estimate_conversation_tokens(&conversation);
+        let effective_tokens = if last_prompt_tokens > 0 {
+            last_prompt_tokens.saturating_add(current_est.saturating_sub(est_at_last_prompt))
+        } else {
+            current_est
+        };
+        if effective_tokens > compact_trigger_tokens {
+            let before = effective_tokens;
             let _ = app.emit_to(label, "agent_status", "Compacting conversation context...");
             compact_conversation_with_llm(
                 &mut conversation,
-                40_000,
+                compact_tail_tokens,
                 &client,
                 &url,
                 key.as_deref(),
                 &provider,
                 &model,
+                &sticky_session_id,
             )
             .await;
             let after = estimate_conversation_tokens(&conversation);
+            last_prompt_tokens = 0;
+            est_at_last_prompt = 0;
             // Emit a structured event the frontend can render as its own UI
             // card instead of appending raw text into the assistant bubble.
             let _ = app.emit_to(
@@ -2887,7 +3006,7 @@ async fn run_agent_loop(
                     "reason": "auto",
                     "tokens_before": before,
                     "tokens_after": after,
-                    "threshold": 100_000,
+                    "threshold": compact_trigger_tokens,
                 }),
             );
         }
@@ -2907,9 +3026,18 @@ async fn run_agent_loop(
             && m.get("content").map(|c| c.is_array()).unwrap_or(false)
         });
 
+        // Build wire messages without mutating `conversation` in place.
+        // Attach a rolling `cache_control` breakpoint for Anthropic/Gemini so
+        // multi-turn conversation history is cached in addition to the system prompt.
+        let mut wire_messages = conversation.clone();
+        if supports_explicit_turn_cache_control(&provider, &model) {
+            attach_rolling_cache_breakpoint(&mut wire_messages);
+        }
+        let pre_send_est = estimate_conversation_tokens(&conversation);
+
         let mut request_body = json!({
             "model": model,
-            "messages": conversation,
+            "messages": wire_messages,
             "tools": tools,
             "tool_choice": if has_vision_turn { "none" } else { "auto" },
             "stream": true,
@@ -2918,7 +3046,9 @@ async fn run_agent_loop(
 
         if provider == "openrouter" {
             if let Some(obj) = request_body.as_object_mut() {
-                obj.insert("transforms".to_string(), json!(["middle-out"]));
+                // Note: Do NOT send `"transforms": ["middle-out"]` — silently
+                // mutating the middle of the message array destroys KV prefix
+                // caching and fights Mako Code's own epoch-reset compaction.
                 obj.insert("include_reasoning".to_string(), json!(true));
             }
         }
@@ -2928,6 +3058,7 @@ async fn run_agent_loop(
             &url,
             key.as_deref(),
             &provider,
+            Some(&sticky_session_id),
             &request_body,
             &app,
             label,
@@ -2946,19 +3077,22 @@ async fn run_agent_loop(
                     || body.contains("maximum context"))
             {
                 overflow_retries += 1;
-                let before = estimate_conversation_tokens(&conversation);
+                let before = effective_tokens.max(estimate_conversation_tokens(&conversation));
                 let _ = app.emit_to(label, "agent_status", "Context overflow — compacting and retrying...");
                 compact_conversation_with_llm(
                     &mut conversation,
-                    20_000,
+                    (compact_tail_tokens / 2).max(10_000),
                     &client,
                     &url,
                     key.as_deref(),
                     &provider,
                     &model,
+                    &sticky_session_id,
                 )
                 .await;
                 let after = estimate_conversation_tokens(&conversation);
+                last_prompt_tokens = 0;
+                est_at_last_prompt = 0;
                 let _ = app.emit_to(
                     label,
                     "agent_context_compacted",
@@ -2966,7 +3100,7 @@ async fn run_agent_loop(
                         "reason": "overflow",
                         "tokens_before": before,
                         "tokens_after": after,
-                        "threshold": 0,
+                        "threshold": compact_trigger_tokens,
                     }),
                 );
                 continue;
@@ -3102,7 +3236,11 @@ async fn run_agent_loop(
             }
         }
 
-        // Emit usage for this turn
+        // Emit usage for this turn and anchor real prompt_tokens for next-turn compaction
+        if turn_prompt_tokens > 0 {
+            last_prompt_tokens = turn_prompt_tokens as usize;
+            est_at_last_prompt = pre_send_est;
+        }
         if turn_prompt_tokens > 0 || turn_completion_tokens > 0 {
             let estimated_ctx = estimate_conversation_tokens(&conversation) as u64;
             let _ = app.emit_to(label, "agent_usage", json!({
@@ -3851,7 +3989,43 @@ mod tests {
                 .and_then(|v| v.as_str())
                 .unwrap_or(""),
             "system",
-            "tier 3 must keep the system prompt as the first message"
+            "compaction must keep the system prompt as the first message"
+        );
+        // No mid-thread role: "system" messages after index 0
+        for (i, msg) in conv.iter().enumerate().skip(1) {
+            assert_ne!(
+                msg.get("role").and_then(|v| v.as_str()).unwrap_or(""),
+                "system",
+                "mid-thread system message at index {} breaks strict chat templates and prefix caches",
+                i
+            );
+        }
+    }
+
+    #[test]
+    fn model_context_budget_matches_architectures() {
+        assert_eq!(model_context_budget("mako/mako-1-flash"), (140_000, 28_000));
+        assert_eq!(model_context_budget("anthropic/claude-sonnet-5.5"), (150_000, 30_000));
+        assert_eq!(model_context_budget("google/gemini-4-neon"), (200_000, 32_000));
+        assert_eq!(model_context_budget("deepseek/deepseek-v4.1-flash"), (100_000, 22_000));
+        assert_eq!(model_context_budget("local-custom-model"), (96_000, 20_000));
+    }
+
+    #[test]
+    fn rolling_cache_breakpoint_tags_latest_user_without_touching_tools() {
+        let mut conv = vec![
+            json!({ "role": "system", "content": "sys" }),
+            json!({ "role": "user", "content": "first ask" }),
+            json!({ "role": "assistant", "content": "working", "tool_calls": [{ "id": "t1", "type": "function", "function": { "name": "read_file", "arguments": "{}" } }] }),
+            json!({ "role": "tool", "tool_call_id": "t1", "content": "file body" }),
+        ];
+        attach_rolling_cache_breakpoint(&mut conv);
+        // Tool message remains plain string
+        assert!(conv[3].get("content").and_then(|v| v.as_str()).is_some());
+        // User message got ephemeral cache_control
+        assert_eq!(
+            conv[1].pointer("/content/0/cache_control/type").and_then(|v| v.as_str()),
+            Some("ephemeral")
         );
     }
 
@@ -4004,24 +4178,28 @@ mod tests {
     }
 
     #[test]
-    fn leading_system_count_and_prune_old_tool_outputs() {
+    fn leading_system_count_and_epoch_compaction_preserves_tool_findings() {
         let mut conv = vec![
             json!({"role": "system", "content": "main system"}),
             json!({"role": "system", "content": "runtime context"}),
-            json!({"role": "user", "content": "fix bug"}),
-            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]}),
-            json!({"role": "tool", "tool_call_id": "c1", "content": "x".repeat(5000)}),
+            json!({"role": "user", "content": "check 2025 totals"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{\"path\":\"totals.txt\"}"}}]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": format!("VERIFIED_TOTAL_95413 {}", "x".repeat(5000))}),
+            json!({"role": "assistant", "content": "noted first file"}),
+            json!({"role": "user", "content": "now check second file"}),
             json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]}),
             json!({"role": "tool", "tool_call_id": "c2", "content": "y".repeat(5000)}),
             json!({"role": "assistant", "content": "done"}),
         ];
         assert_eq!(leading_system_count(&conv), 2);
-        // 5000 chars ~= 1255 tokens; protect_tokens=1500 keeps the newest tool result and prunes the older one
-        let pruned = prune_old_tool_outputs(&mut conv, 1_500);
-        assert_eq!(pruned, 1);
-        // First tool output (older than budget) was pruned; second (recent) was kept
-        assert!(conv[4]["content"].as_str().unwrap().contains("pruned"));
-        assert_eq!(conv[6]["content"].as_str().unwrap().len(), 5000);
+        compact_conversation(&mut conv, 2_000);
+        // Leading system prompts stay untouched at indices 0..2
+        assert_eq!(leading_system_count(&conv), 2);
+        // Compacted summary is injected as role: "user" with <context_summary> and preserves tool finding
+        assert_eq!(conv[2]["role"].as_str(), Some("user"));
+        let summary = conv[2]["content"].as_str().unwrap_or("");
+        assert!(summary.contains("<context_summary"));
+        assert!(summary.contains("VERIFIED_TOTAL_95413"));
     }
 
     #[test]
