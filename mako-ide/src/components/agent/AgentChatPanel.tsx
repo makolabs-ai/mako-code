@@ -6,6 +6,8 @@ import {
   agentStreaming,
   agentTokens,
   agentStatus,
+  agentThinking,
+  agentTurnStartedAt,
   sendAgentMessage,
   stopAgent,
   forcePushAgent,
@@ -27,6 +29,8 @@ import { settings, updateSettings } from "../../stores/settingsStore";
 import { fontSize } from "../../stores/uiStore";
 import { showToast } from "../../stores/toastStore";
 import { getApiKey, setApiKey as saveApiKey, agentApproveCommand, agentRevertFile, agentRevertAll, clifProjectInitialized, clifInitProject, getModels } from "../../lib/tauri";
+import { createVoiceController, type VoiceController } from "../../lib/voice";
+import { activeLocale } from "../../lib/i18n";
 import ChatMessage from "./ChatMessage";
 import type { AgentContext } from "../../types/agent";
 
@@ -92,6 +96,70 @@ const AgentChatPanel: Component = () => {
   const [fetchingModels, setFetchingModels] = createSignal(false);
   const [modelSort, setModelSort] = createSignal<"name" | "price-asc" | "price-desc" | "ctx">("name");
   const [modelProviderFilter, setModelProviderFilter] = createSignal("all");
+  const [thinkingExpanded, setThinkingExpanded] = createSignal(false);
+  const [thinkingNow, setThinkingNow] = createSignal(Date.now());
+  const [voiceState, setVoiceState] = createSignal<"idle" | "listening" | "transcribing">("idle");
+  const [voiceBaseInput, setVoiceBaseInput] = createSignal("");
+  let voiceCtrl: VoiceController | null = null;
+
+  async function toggleVoiceInput() {
+    if (voiceState() === "listening") {
+      voiceCtrl?.stop();
+      return;
+    }
+    if (voiceState() === "transcribing") return;
+
+    setVoiceBaseInput(inputValue());
+    voiceCtrl = createVoiceController({
+      lang: activeLocale(),
+      onInterim: (text) => {
+        const base = voiceBaseInput().trim();
+        const combined = base ? `${base} ${text}` : text;
+        setInputValue(combined);
+        if (inputRef) autoResize(inputRef);
+      },
+      onFinal: (text) => {
+        const base = voiceBaseInput().trim();
+        const combined = base ? `${base} ${text}` : text;
+        setInputValue(combined);
+        if (inputRef) {
+          autoResize(inputRef);
+          inputRef.focus();
+        }
+      },
+      onStateChange: (s) => setVoiceState(s),
+      onError: (msg) => showToast(msg, "error"),
+      transcribeBlob: async (blob) => {
+        const openaiKey = await getApiKey("openai").catch(() => null);
+        if (!openaiKey) {
+          throw new Error("Add an OpenAI API key for Whisper fallback, or press Fn twice for native macOS Dictation.");
+        }
+        const form = new FormData();
+        form.append("file", blob, "voice.webm");
+        form.append("model", "whisper-1");
+        const resp = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${openaiKey}` },
+          body: form,
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        return data.text || "";
+      },
+    });
+    await voiceCtrl.start();
+  }
+
+  onMount(() => {
+    const t = setInterval(() => {
+      if (agentStreaming()) setThinkingNow(Date.now());
+    }, 200);
+    onCleanup(() => {
+      clearInterval(t);
+      voiceCtrl?.stop();
+    });
+  });
+
   const [pendingCommand, setPendingCommand] = createSignal<{ sessionId: string; command: string; toolCallId: string; prefix?: string } | null>(null);
   const [clifInitializing, setClifInitializing] = createSignal(false);
   const [clifInitProgress, setClifInitProgress] = createSignal<{ step: number; total: number; message: string; elapsed_secs: number }>({ step: 0, total: 15, message: "", elapsed_secs: 0 });
@@ -1010,16 +1078,101 @@ const AgentChatPanel: Component = () => {
               />
             )}
           </For>
-          <Show when={agentStreaming() && agentStatus()}>
-            <div
-              class="flex items-center gap-2 px-4 py-2"
-              style={{ color: "var(--text-muted)", "font-size": `${fontSize() - 2}px` }}
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" class="animate-spin shrink-0">
-                <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-              </svg>
-              <span>{agentStatus()}</span>
-            </div>
+          <Show when={agentStreaming() && (agentStatus() || agentThinking())}>
+            {(() => {
+              const elapsedSec = () => {
+                const start = agentTurnStartedAt();
+                if (!start) return "";
+                const s = Math.max(0, (thinkingNow() - start) / 1000);
+                return `${s.toFixed(1)}s`;
+              };
+              const thoughtTail = () => {
+                const raw = agentThinking().trim();
+                if (!raw) return "";
+                const lines = raw.split("\n").map((l) => l.trim()).filter(Boolean);
+                const last = lines[lines.length - 1] || "";
+                return last.length > 95 ? last.slice(0, 92) + "…" : last;
+              };
+              const thoughtTokEst = () => {
+                const len = agentThinking().length;
+                return len > 0 ? `~${Math.max(1, Math.round(len / 4))} tok` : "";
+              };
+              return (
+                <div
+                  class="mx-3 my-1.5 rounded-lg overflow-hidden"
+                  style={{
+                    border: "1px solid var(--border-muted)",
+                    background: "var(--bg-surface)",
+                  }}
+                >
+                  <button
+                    class="w-full flex flex-col gap-1 px-3 py-2 text-left"
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      cursor: agentThinking() ? "pointer" : "default",
+                      color: "var(--text-secondary)",
+                      "font-size": `${fontSize() - 2}px`,
+                    }}
+                    onClick={() => {
+                      if (agentThinking()) setThinkingExpanded(!thinkingExpanded());
+                    }}
+                  >
+                    <div class="flex items-center gap-2 w-full">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent-primary)" stroke-width="2.5" class="animate-spin shrink-0">
+                        <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                      </svg>
+                      <span class="font-medium" style={{ color: "var(--text-primary)" }}>
+                        {agentThinking() ? "Reasoning" : (agentStatus() || "Working...")}
+                      </span>
+                      <Show when={thoughtTokEst()}>
+                        <span class="font-mono text-[10px]" style={{ color: "var(--accent-primary)" }}>
+                          {thoughtTokEst()}
+                        </span>
+                      </Show>
+                      <div class="flex-1" />
+                      <Show when={elapsedSec()}>
+                        <span class="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                          {elapsedSec()}
+                        </span>
+                      </Show>
+                      <Show when={agentThinking()}>
+                        <span class="font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+                          {thinkingExpanded() ? "Hide ▴" : "Inspect ▾"}
+                        </span>
+                      </Show>
+                    </div>
+                    <Show when={!thinkingExpanded() && thoughtTail()}>
+                      <div
+                        class="truncate font-mono"
+                        style={{
+                          "padding-left": "20px",
+                          "font-size": `${fontSize() - 3}px`,
+                          color: "var(--text-muted)",
+                          opacity: "0.82",
+                        }}
+                      >
+                        {thoughtTail()}
+                      </div>
+                    </Show>
+                  </button>
+                  <Show when={thinkingExpanded() && agentThinking()}>
+                    <pre
+                      class="m-0 px-3 pb-2.5 pt-1.5 whitespace-pre-wrap break-words font-mono overflow-y-auto"
+                      style={{
+                        "border-top": "1px solid var(--border-muted)",
+                        "font-size": `${fontSize() - 3}px`,
+                        "max-height": "200px",
+                        color: "var(--text-muted)",
+                        background: "var(--bg-base)",
+                      }}
+                    >
+                      {agentThinking()}
+                    </pre>
+                  </Show>
+                </div>
+              );
+            })()}
           </Show>
           <div ref={messagesEndRef} />
         </Show>
@@ -1656,7 +1809,7 @@ const AgentChatPanel: Component = () => {
                 ? `${queuedMessages().length} queued — Shift+Enter to force`
                 : (agentStreaming() || clifInitializing())
                 ? "Type to queue..."
-                : "Ask Clif... (@ files, / workflows)"
+                : "Ask Mako... (@ files, / workflows)"
             }
             rows={1}
             value={inputValue()}
@@ -1693,6 +1846,41 @@ const AgentChatPanel: Component = () => {
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
           />
+
+          {/* Voice input (Mic) button */}
+          <button
+            class={`flex items-center justify-center shrink-0 rounded-lg p-1.5 transition-colors ${voiceState() === "listening" ? "animate-pulse" : ""}`}
+            style={{
+              background:
+                voiceState() === "listening"
+                  ? "color-mix(in srgb, var(--accent-red) 18%, transparent)"
+                  : voiceState() === "transcribing"
+                  ? "color-mix(in srgb, var(--accent-yellow) 16%, transparent)"
+                  : "transparent",
+              color:
+                voiceState() === "listening"
+                  ? "var(--accent-red)"
+                  : voiceState() === "transcribing"
+                  ? "var(--accent-yellow)"
+                  : "var(--text-muted)",
+              border: "none",
+              cursor: voiceState() === "transcribing" ? "wait" : "pointer",
+            }}
+            onClick={toggleVoiceInput}
+            title={
+              voiceState() === "listening"
+                ? "Stop voice dictation"
+                : voiceState() === "transcribing"
+                ? "Transcribing audio..."
+                : "Voice input (click to dictate)"
+            }
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="22" />
+            </svg>
+          </button>
 
           {/* Send / Stop / Queue button - RIGHT */}
           <Show

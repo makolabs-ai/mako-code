@@ -19,6 +19,8 @@ import { settings } from "../../stores/settingsStore";
 import { sidebarTab, setSidebarTab, showPanel, type SidebarTab } from "../../stores/uiStore";
 import { dispatchToAgent } from "../../stores/agentStore";
 import SearchPanel from "../explorer/SearchPanel";
+import DebugPanel from "./DebugPanel";
+import { debugEvents } from "../../stores/debugStore";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 const FileTree = lazy(() => import("../explorer/FileTree"));
@@ -378,10 +380,36 @@ const RightSidebar: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => v
           </svg>
           <span class="truncate">Review</span>
         </button>
+        <button
+          class="flex-1 flex items-center justify-center gap-1 px-1 font-medium transition-colors text-[11px] min-w-0"
+          style={{
+            color: activeTab() === "debug" ? "var(--text-primary)" : "var(--text-muted)",
+            background: activeTab() === "debug" ? "var(--bg-base)" : "transparent",
+            "border-top": "none",
+            "border-left": "none",
+            "border-right": "none",
+            "border-bottom": activeTab() === "debug" ? "2px solid var(--accent-primary)" : "2px solid transparent",
+            cursor: "pointer",
+          }}
+          onClick={() => setActiveTab("debug")}
+          title="Agent Debug Logs & Live Commands"
+        >
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
+            <polyline points="4 17 10 11 4 5" />
+            <line x1="12" y1="19" x2="20" y2="19" />
+          </svg>
+          <span class="truncate">Debug</span>
+          <Show when={debugEvents.some((e) => e.status === "running")}>
+            <span class="rounded-full animate-pulse shrink-0" style={{ width: "6px", height: "6px", background: "var(--accent-yellow)" }} />
+          </Show>
+        </button>
       </div>
 
       {/* Panel content */}
-      <div class={`min-h-0 flex-1 ${activeTab() === "git" || activeTab() === "search" ? "overflow-hidden flex flex-col" : "overflow-y-auto"}`}>
+      <div class={`min-h-0 flex-1 ${activeTab() === "git" || activeTab() === "search" || activeTab() === "debug" ? "overflow-hidden flex flex-col" : "overflow-y-auto"}`}>
+        <Show when={activeTab() === "debug"}>
+          <DebugPanel />
+        </Show>
         <Show when={activeTab() === "search"}>
           <SearchPanel />
         </Show>

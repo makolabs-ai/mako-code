@@ -90,12 +90,10 @@ async function openProject(path: string) {
   const entries = await loadDirectory(path);
   setFileTree(entries);
 
-  // Start file watcher
-  try {
-    await watchDir(path);
-  } catch (e) {
+  // Start file watcher asynchronously so switching workspaces never blocks UI rendering
+  void watchDir(path).catch((e) => {
     console.error("Failed to start file watcher:", e);
-  }
+  });
 
   // Listen for file change events
   unlistenFileChanged?.();

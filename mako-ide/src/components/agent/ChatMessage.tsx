@@ -1,8 +1,11 @@
-import { Component, Show, createSignal, createMemo, For, type Accessor } from "solid-js";
+import { Component, Show, createSignal, createMemo, For, onMount, onCleanup, type Accessor } from "solid-js";
 import { marked } from "marked";
 import { fontSize } from "../../stores/uiStore";
 import { openFile, openDiff, projectRoot } from "../../stores/fileStore";
 import { openExternal } from "../../lib/tauri";
+import { stopAgent } from "../../stores/agentStore";
+import { openDebugForTool } from "../../stores/debugStore";
+import { FileIcon } from "../ui/FileIcon";
 import type { AgentMessage } from "../../types/agent";
 
 export interface PendingCommand {
@@ -288,16 +291,80 @@ const ToolCallCard: Component<{
     }
   };
 
-  // Result preview for the collapsed state — first meaningful line of output
+  // Unwrap structured tool JSON envelopes so chat never shows raw {"ok":true,"result":...}
+  const parsedResult = createMemo(() => {
+    const raw = toolCall()?.result;
+    if (!raw) return { text: "", isError: false, errorCode: "" };
+    try {
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === "object") {
+        if (obj.ok === false) {
+          return {
+            text: String(obj.message ?? obj.error ?? raw),
+            isError: true,
+            errorCode: String(obj.error_code ?? "ERROR"),
+          };
+        }
+        if ("result" in obj) {
+          const val = obj.result;
+          return {
+            text: typeof val === "string" ? val : JSON.stringify(val, null, 2),
+            isError: false,
+            errorCode: "",
+          };
+        }
+      }
+    } catch {}
+    return {
+      text: raw,
+      isError: raw.trim().startsWith("Error:"),
+      errorCode: "",
+    };
+  });
+
+  // Live ticking clock while command/tool is running
+  const [nowTick, setNowTick] = createSignal(Date.now());
+  onMount(() => {
+    const timer = setInterval(() => {
+      if (toolCall()?.status === "running") {
+        setNowTick(Date.now());
+      }
+    }, 200);
+    onCleanup(() => clearInterval(timer));
+  });
+
+  const elapsedLabel = () => {
+    const tc = toolCall();
+    if (!tc) return "";
+    const ms =
+      tc.status === "running" && tc.startedAt
+        ? Math.max(0, nowTick() - tc.startedAt)
+        : tc.durationMs;
+    if (ms === undefined || ms < 0) return "";
+    return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+  };
+
+  // Result preview for the collapsed state — clean unwrapped first line or live tail
   const resultPreview = () => {
-    const result = toolCall()?.result;
-    if (!result || toolCall()?.status !== "done") return "";
-    const text = result.trim();
+    const tc = toolCall();
+    if (!tc) return "";
+    if (tc.status === "running") {
+      const live = (tc.liveOutput || "").trim();
+      if (!live) return "Running… click to watch live output";
+      const lines = live.split("\n").filter((l) => l.trim().length > 0);
+      const tail = lines[lines.length - 1] || "";
+      return tail.length > 90 ? tail.slice(0, 87) + "…" : tail;
+    }
+    if (tc.status !== "done" && tc.status !== "error") return "";
+    const parsed = parsedResult();
+    const text = parsed.text.trim();
     if (!text || text === "Task complete") return "";
-    // Skip error messages in preview
-    if (text.startsWith("Error:")) return text.slice(0, 80);
-    // For file reads, show first non-empty line of content
-    const firstLine = text.split("\n").find(l => l.trim().length > 0) || "";
+    if (parsed.isError) {
+      const prefix = parsed.errorCode ? `${parsed.errorCode}: ` : "";
+      const first = text.split("\n")[0] || text;
+      return `${prefix}${first}`.slice(0, 90);
+    }
+    const firstLine = text.split("\n").find((l) => l.trim().length > 0) || "";
     if (firstLine.length > 90) return firstLine.slice(0, 87) + "…";
     return firstLine;
   };
@@ -338,6 +405,16 @@ const ToolCallCard: Component<{
           <span class="font-mono font-medium shrink-0" style={{ color: "var(--accent-primary)" }}>
             {props.message.toolName}
           </span>
+          <Show
+            when={
+              props.message.toolName === "read_file" ||
+              props.message.toolName === "write_file" ||
+              props.message.toolName === "edit_file" ||
+              props.message.toolName === "find_file"
+            }
+          >
+            <FileIcon name={toolSummary()} size={13} />
+          </Show>
           <Show when={toolSummary()}>
             <span
               class="truncate font-mono flex-1"
@@ -381,14 +458,34 @@ const ToolCallCard: Component<{
               {props.message.toolName === "edit_file" ? "Diff" : "Open"}
             </span>
           </Show>
+          <Show when={elapsedLabel()}>
+            <span class="shrink-0 font-mono text-[10px]" style={{ color: "var(--text-muted)" }}>
+              {elapsedLabel()}
+            </span>
+          </Show>
           <Show when={toolCall()?.status === "running"}>
+            <span
+              class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors"
+              style={{
+                background: "color-mix(in srgb, var(--accent-red) 14%, transparent)",
+                color: "var(--accent-red)",
+                cursor: "pointer",
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                stopAgent();
+              }}
+              title="Stop running command"
+            >
+              Stop
+            </span>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" class="animate-spin shrink-0">
               <path d="M21 12a9 9 0 1 1-6.219-8.56" />
             </svg>
           </Show>
         </div>
 
-        {/* Row 2: result preview (only when done and not expanded) */}
+        {/* Row 2: clean unwrapped preview (while running or done, when collapsed) */}
         <Show when={!expanded() && resultPreview()}>
           <div
             class="truncate"
@@ -396,8 +493,8 @@ const ToolCallCard: Component<{
               "padding-left": "20px",
               "font-size": `${fontSize() - 3}px`,
               "font-family": "var(--font-mono, monospace)",
-              color: "var(--text-muted)",
-              opacity: "0.75",
+              color: parsedResult().isError ? "var(--accent-red)" : "var(--text-muted)",
+              opacity: parsedResult().isError ? "0.95" : "0.78",
             }}
           >
             {resultPreview()}
@@ -485,17 +582,54 @@ const ToolCallCard: Component<{
               <CopyButton text={JSON.stringify(toolCall()!.arguments ?? {}, null, 2)} />
             </div>
           </Show>
+          {/* Live in-progress output while command/tool is running */}
+          <Show when={toolCall()?.status === "running"}>
+            <div
+              class="py-1.5 mt-1"
+              style={{
+                "border-top": "1px solid var(--border-muted)",
+                "max-height": "220px",
+                "overflow-y": "auto",
+              }}
+            >
+              <div class="flex items-center justify-between mb-1">
+                <span class="text-[10px] uppercase tracking-wider" style={{ color: "var(--accent-yellow)" }}>
+                  Live Output {elapsedLabel() ? `· ${elapsedLabel()}` : ""}
+                </span>
+                <button
+                  class="text-[10px] underline"
+                  style={{ background: "none", border: "none", color: "var(--accent-primary)", cursor: "pointer" }}
+                  onClick={() => openDebugForTool(toolCall()?.id)}
+                >
+                  Open in Debug →
+                </button>
+              </div>
+              <pre class="whitespace-pre-wrap break-all m-0" style={{ color: "var(--text-secondary)" }}>
+                {toolCall()?.liveOutput || "Running… waiting for output"}
+              </pre>
+            </div>
+          </Show>
+
           <Show when={toolCall()?.result}>
             <div
               class="py-1.5 mt-1 group"
               style={{
-                color: "var(--text-secondary)",
+                color: parsedResult().isError ? "var(--accent-red)" : "var(--text-secondary)",
                 "border-top": "1px solid var(--border-muted)",
                 "max-height": "300px",
                 "overflow-y": "auto",
                 position: "relative",
               }}
             >
+              <div class="flex items-center justify-end mb-1">
+                <button
+                  class="text-[10px] underline"
+                  style={{ background: "none", border: "none", color: "var(--accent-primary)", cursor: "pointer" }}
+                  onClick={() => openDebugForTool(toolCall()?.id)}
+                >
+                  View raw in Debug →
+                </button>
+              </div>
               {/* Feature #15: Show coloured diff for edit_file results */}
               <Show
                 when={props.message.toolName === "edit_file" && (() => {
@@ -504,7 +638,7 @@ const ToolCallCard: Component<{
                 fallback={
                   <pre class="whitespace-pre-wrap break-all" style={{ margin: "0", "padding-right": "28px" }}>
                     {/* Feature #3: render file paths as clickable links */}
-                    {renderWithFileLinks(toolCall()!.result ?? "", fontSize)}
+                    {renderWithFileLinks(parsedResult().text, fontSize)}
                   </pre>
                 }
               >
@@ -514,7 +648,7 @@ const ToolCallCard: Component<{
                   return <DiffViewer diff={diffStr} />;
                 }}
               </Show>
-              <CopyButton text={toolCall()?.result ?? ""} />
+              <CopyButton text={parsedResult().text} />
             </div>
           </Show>
         </div>

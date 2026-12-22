@@ -54,11 +54,8 @@ pub fn search_files(
         .follow_links(false)
         .into_iter()
         .filter_entry(|e| {
-            // Skip hidden directories and known large directories
+            // Skip known noisy directories while allowing useful dotfiles like .github, .mako, .env
             let file_name = e.file_name().to_string_lossy();
-            if file_name.starts_with('.') && e.depth() > 0 {
-                return false;
-            }
             if e.file_type().is_dir() && SKIP_DIRS.contains(&file_name.as_ref()) {
                 return false;
             }

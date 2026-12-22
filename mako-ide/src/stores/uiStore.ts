@@ -67,7 +67,7 @@ export function clampPanelWidth(
   return Math.max(minWidth, Math.min(panelWidth, maxAllowedWidth));
 }
 
-export type SidebarTab = "files" | "search" | "git" | "analyze";
+export type SidebarTab = "files" | "search" | "git" | "analyze" | "debug";
 export type PaletteMode = "all" | "commands" | "files" | "symbols" | "search";
 
 export interface EditorCursorState {

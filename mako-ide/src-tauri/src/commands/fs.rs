@@ -13,66 +13,71 @@ pub struct FileEntry {
 }
 
 #[tauri::command]
-pub fn read_dir(path: String) -> Result<Vec<FileEntry>, String> {
-    let dir_path = Path::new(&path);
+pub async fn read_dir(path: String) -> Result<Vec<FileEntry>, String> {
+    tokio::task::spawn_blocking(move || {
+        let dir_path = Path::new(&path);
 
-    if !dir_path.exists() {
-        return Err(format!("Directory does not exist: {}", path));
-    }
-
-    if !dir_path.is_dir() {
-        return Err(format!("Path is not a directory: {}", path));
-    }
-
-    let mut entries: Vec<FileEntry> = Vec::new();
-
-    let read_result = fs::read_dir(dir_path).map_err(|e| format!("Failed to read directory: {}", e))?;
-
-    for entry in read_result {
-        let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
-        let metadata = entry.metadata().map_err(|e| format!("Failed to read metadata: {}", e))?;
-        let file_name = entry.file_name().to_string_lossy().to_string();
-
-        // Skip hidden files/dirs starting with '.'
-        if file_name.starts_with('.') {
-            continue;
+        if !dir_path.exists() {
+            return Err(format!("Directory does not exist: {}", path));
         }
 
-        // Skip node_modules and target directories
-        if file_name == "node_modules" || file_name == "target" || file_name == "dist" {
-            continue;
+        if !dir_path.is_dir() {
+            return Err(format!("Path is not a directory: {}", path));
         }
 
-        let file_path = entry.path().to_string_lossy().to_string();
-        let is_dir = metadata.is_dir();
-        let extension = if is_dir {
-            None
-        } else {
-            entry
-                .path()
-                .extension()
-                .map(|ext| ext.to_string_lossy().to_string())
-        };
+        let mut entries: Vec<FileEntry> = Vec::new();
 
-        entries.push(FileEntry {
-            name: file_name,
-            path: file_path,
-            is_dir,
-            extension,
-            children: None,
-        });
-    }
+        let read_result = fs::read_dir(dir_path).map_err(|e| format!("Failed to read directory: {}", e))?;
 
-    // Sort: directories first, then alphabetical by name (case-insensitive)
-    entries.sort_by(|a, b| {
-        match (a.is_dir, b.is_dir) {
+        for entry_res in read_result {
+            let entry = match entry_res {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            let file_name = entry.file_name().to_string_lossy().to_string();
+
+            // Skip noisy system/build directories (keep useful dotfiles visible via search/tools)
+            if file_name.starts_with('.') {
+                continue;
+            }
+            if file_name == "node_modules" || file_name == "target" || file_name == "dist" {
+                continue;
+            }
+
+            let is_dir = entry
+                .file_type()
+                .map(|t| t.is_dir())
+                .unwrap_or_else(|_| entry.metadata().map(|m| m.is_dir()).unwrap_or(false));
+            let file_path = entry.path().to_string_lossy().to_string();
+            let extension = if is_dir {
+                None
+            } else {
+                entry
+                    .path()
+                    .extension()
+                    .map(|ext| ext.to_string_lossy().to_string())
+            };
+
+            entries.push(FileEntry {
+                name: file_name,
+                path: file_path,
+                is_dir,
+                extension,
+                children: None,
+            });
+        }
+
+        // Sort: directories first, then alphabetical by name (case-insensitive)
+        entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
             (true, false) => std::cmp::Ordering::Less,
             (false, true) => std::cmp::Ordering::Greater,
             _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        }
-    });
+        });
 
-    Ok(entries)
+        Ok(entries)
+    })
+    .await
+    .map_err(|e| format!("Directory read task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -215,11 +220,16 @@ pub async fn paste_file(
 }
 
 #[tauri::command]
-pub fn watch_dir(
+pub async fn watch_dir(
     path: String,
     window: tauri::Window,
-    watcher_state: tauri::State<'_, WatcherState>,
 ) -> Result<(), String> {
-    let app = window.app_handle();
-    crate::services::file_watcher::start_watching(app, &watcher_state, &path, window.label())
+    let app = window.app_handle().clone();
+    let label = window.label().to_string();
+    tokio::task::spawn_blocking(move || {
+        let watcher_state = app.state::<WatcherState>();
+        crate::services::file_watcher::start_watching(&app, &watcher_state, &path, &label)
+    })
+    .await
+    .map_err(|e| format!("Watcher task failed: {}", e))?
 }

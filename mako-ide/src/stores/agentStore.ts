@@ -7,6 +7,12 @@ import { settings } from "./settingsStore";
 import { projectRoot } from "./fileStore";
 import { saveAgentHistory, loadAgentHistory } from "../lib/tauri";
 import { buildBackendMessages } from "../lib/agentMessages";
+import {
+  logDebugToolStart,
+  appendDebugToolOutput,
+  finishDebugTool,
+  logDebugEntry,
+} from "./debugStore";
 
 interface AgentTab {
   id: string;
@@ -21,6 +27,8 @@ const [agentSessionId, setAgentSessionId] = createSignal<string | null>(null);
 const [agentError, setAgentError] = createSignal<string | null>(null);
 const [agentTokens, setAgentTokens] = createSignal({ prompt: 0, completion: 0, context: 0 });
 const [agentStatus, setAgentStatus] = createSignal("");
+const [agentThinking, setAgentThinking] = createSignal("");
+const [agentTurnStartedAt, setAgentTurnStartedAt] = createSignal<number>(0);
 const [agentTabs, setAgentTabs] = createStore<AgentTab[]>([]);
 const [activeAgentTab, setActiveAgentTab] = createSignal("default");
 const [queuedMessages, setQueuedMessages] = createSignal<string[]>([]);
@@ -99,6 +107,8 @@ function _doSendAgentMessage(
 
   setAgentMessages((prev) => [...prev, userMsg]);
   setAgentError(null);
+  setAgentThinking("");
+  setAgentTurnStartedAt(Date.now());
   setAgentStreaming(true);
   scheduleSave();
 
@@ -172,9 +182,23 @@ async function initAgentListeners() {
   }
 
   unlisteners.push(
+    await appWindow.listen<string>("agent_thinking", (event) => {
+      const chunk = event.payload;
+      if (!chunk) return;
+      if (!agentTurnStartedAt()) setAgentTurnStartedAt(Date.now());
+      setAgentThinking((prev) => {
+        const next = prev + chunk;
+        return next.length > 8000 ? next.slice(next.length - 8000) : next;
+      });
+    })
+  );
+
+  unlisteners.push(
     await appWindow.listen<string>("agent_stream", (event) => {
       const chunk = event.payload;
       if (chunk === "[DONE]") {
+        setAgentThinking("");
+        setAgentTurnStartedAt(0);
         // Ensure any pending buffer is flushed before processing DONE state
         if (rafId) {
           cancelAnimationFrame(rafId);
@@ -209,6 +233,7 @@ async function initAgentListeners() {
       }
       
       // Throttle streaming updates using requestAnimationFrame
+      if (agentThinking()) setAgentThinking("");
       streamBuffer += chunk;
       if (!rafId) {
         rafId = requestAnimationFrame(flushBuffer);
@@ -262,13 +287,17 @@ async function initAgentListeners() {
       } catch {
         args = { raw: argsStr };
       }
+      const now = Date.now();
       const toolCall: ToolCall = {
         id,
         name,
         arguments: args,
         argsRaw: argsStr,
         status: "running",
+        liveOutput: "",
+        startedAt: now,
       };
+      logDebugToolStart(id, name, args);
 
       setAgentMessages(
         produce((msgs) => {
@@ -313,17 +342,50 @@ async function initAgentListeners() {
   );
 
   unlisteners.push(
+    await appWindow.listen<{ tool_call_id: string; chunk: string; elapsed_ms?: number }>(
+      "agent_tool_output",
+      (event) => {
+        const { tool_call_id, chunk, elapsed_ms } = event.payload;
+        appendDebugToolOutput(tool_call_id, chunk);
+        setAgentMessages(
+          produce((msgs) => {
+            for (let i = msgs.length - 1; i >= 0; i--) {
+              if (msgs[i].toolCallId === tool_call_id && msgs[i].toolCalls?.[0]) {
+                const tc = msgs[i].toolCalls![0];
+                const next = tc.liveOutput ? `${tc.liveOutput}\n${chunk}` : chunk;
+                tc.liveOutput = next.length > 24000 ? next.slice(next.length - 24000) : next;
+                if (typeof elapsed_ms === "number") tc.durationMs = elapsed_ms;
+                break;
+              }
+            }
+          })
+        );
+      }
+    )
+  );
+
+  unlisteners.push(
     await appWindow.listen<{ tool_call_id: string; result: string }>("agent_tool_result", (event) => {
       const { tool_call_id, result } = event.payload;
+      finishDebugTool(tool_call_id, result);
+      let isErr = false;
+      try {
+        const parsed = JSON.parse(result);
+        if (parsed && typeof parsed === "object" && parsed.ok === false) isErr = true;
+      } catch {
+        if (result.trim().startsWith("Error:")) isErr = true;
+      }
       setAgentMessages(
         produce((msgs) => {
           // Find the tool_call message and update it
           for (let i = msgs.length - 1; i >= 0; i--) {
             if (msgs[i].toolCallId === tool_call_id) {
-              msgs[i].status = "done";
+              msgs[i].status = isErr ? "error" : "done";
               if (msgs[i].toolCalls?.[0]) {
-                msgs[i].toolCalls![0].status = "done";
-                msgs[i].toolCalls![0].result = result;
+                const tc = msgs[i].toolCalls![0];
+                tc.status = isErr ? "error" : "done";
+                tc.result = result;
+                if (tc.startedAt) tc.durationMs = Date.now() - tc.startedAt;
               }
               break;
             }
@@ -335,7 +397,7 @@ async function initAgentListeners() {
             content: result,
             timestamp: Date.now(),
             toolCallId: tool_call_id,
-            status: "done",
+            status: isErr ? "error" : "done",
           });
         })
       );
@@ -344,6 +406,7 @@ async function initAgentListeners() {
 
   unlisteners.push(
     await appWindow.listen<string>("agent_error", (event) => {
+      logDebugEntry("error", "agent_error", event.payload.slice(0, 120), event.payload, "error");
       setAgentError(event.payload);
       setAgentStreaming(false);
       setAgentMessages(
@@ -777,6 +840,8 @@ function clearAgentState() {
   setAgentStreaming(false);
   setAgentTokens({ prompt: 0, completion: 0, context: 0 });
   setAgentStatus("");
+  setAgentThinking("");
+  setAgentTurnStartedAt(0);
   setActiveAgentTab("default");
   tabCounter = 0;
   setQueuedMessages([]);
@@ -790,6 +855,8 @@ export {
   agentError,
   agentTokens,
   agentStatus,
+  agentThinking,
+  agentTurnStartedAt,
   agentTabs,
   activeAgentTab,
   initAgentListeners,

@@ -36,6 +36,10 @@ export interface ToolCall {
   argsRaw?: string;
   status: "pending" | "running" | "done" | "error";
   result?: string;
+  /** Live streaming stdout/stderr tail while run_command is in progress */
+  liveOutput?: string;
+  startedAt?: number;
+  durationMs?: number;
 }
 
 export interface AgentSession {

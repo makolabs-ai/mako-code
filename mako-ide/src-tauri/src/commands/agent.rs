@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use uuid::Uuid;
 
 use crate::commands::git::get_git_context;
@@ -331,7 +332,7 @@ fn is_safe_readonly_command(cmd: &str) -> bool {
     }
     let parts: Vec<&str> = t.split_whitespace().collect();
     match parts.as_slice() {
-        ["ls" | "pwd" | "which" | "whoami" | "uname" | "wc" | "cat" | "head" | "tail" | "rg" | "grep", ..] => true,
+        ["ls" | "pwd" | "which" | "whoami" | "uname" | "wc" | "cat" | "head" | "tail" | "rg" | "grep" | "mdfind", ..] => true,
         ["git", "status" | "diff" | "log" | "branch" | "show" | "rev-parse", ..] => true,
         ["cargo", "check" | "test" | "metadata" | "tree", ..] => true,
         ["node" | "rustc" | "cargo" | "npm" | "tsc", "--version" | "-v" | "-V"] => true,
@@ -654,7 +655,7 @@ fn tool_definitions() -> Vec<serde_json::Value> {
 /// Build the static system prompt (cache-friendly)
 fn build_system_prompt(workspace_dir: &str) -> String {
     let mut prompt = format!(
-        "You are an AI coding assistant embedded in ClifPad, a desktop code editor. \
+        "You are an AI coding assistant embedded in Mako Code, a native Rust desktop code editor. \
          You help users with their code by reading files, making edits, searching codebases, and running commands.\n\n\
          The current workspace is: {}\n\n\
          CRITICAL: You MUST use function/tool calls to take action. NEVER describe or narrate using a tool \
@@ -666,6 +667,7 @@ fn build_system_prompt(workspace_dir: &str) -> String {
          - Use tools to gather information before answering.\n\
          - Read relevant files before editing them.\n\
          - Prefer list_files, find_file, and search for exploration before using run_command.\n\
+         - NEVER run unbounded `find /` or `find ~` commands (they crawl ~/Library and iCloud and hang). If the user explicitly asks to locate a folder or file outside the workspace on macOS, use Spotlight (`mdfind -onlyin ~ 'kMDItemFSName == \"*keyword*\"c' | head -30`), which returns in <0.1s.\n\
          - When you know the name of a function, class, struct, interface, type, enum, or constant, call find_symbol instead of search — it returns ranked file:line definitions from the local index in one hop.\n\
          - For multi-step or ambiguous tasks, call todo_write to plan the work up front and todo_read to recheck progress; skip it for one-shot edits.\n\
          - Use edit_file for small targeted changes and write_file only for new files or full rewrites.\n\
@@ -673,14 +675,19 @@ fn build_system_prompt(workspace_dir: &str) -> String {
          - If a tool returns an error, fix the arguments or approach and retry deliberately.\n\
          - Do not call submit until the user's request is complete or you are clearly blocked.\n\
          - Always confirm destructive operations before proceeding.\n\
-         - Stay inside the current workspace when reading, writing, searching, or running commands.\n\
+         - Stay inside the current workspace when reading, writing, searching, or running commands unless the user explicitly asks to search elsewhere.\n\
          - Format responses in markdown.\n",
         workspace_dir
     );
 
-    // Auto-inject CLIF.md project context if it exists
+    // Auto-inject .mako/MAKO.md (or legacy .clif/CLIF.md) project context if it exists
+    let mako_path = std::path::Path::new(workspace_dir).join(".mako").join("MAKO.md");
     let clif_path = std::path::Path::new(workspace_dir).join(".clif").join("CLIF.md");
-    if let Ok(clif_content) = std::fs::read_to_string(&clif_path) {
+    if let Ok(ctx_content) = std::fs::read_to_string(&mako_path) {
+        prompt.push_str("\n\n## Project Context (from .mako/MAKO.md)\n\n");
+        prompt.push_str(&ctx_content);
+        prompt.push_str("\n\n---\n");
+    } else if let Ok(clif_content) = std::fs::read_to_string(&clif_path) {
         prompt.push_str("\n\n## Project Context (from .clif/CLIF.md)\n\n");
         prompt.push_str(&clif_content);
         prompt.push_str("\n\n---\n");
@@ -842,6 +849,160 @@ fn mode_from_context(context: Option<&str>) -> AgentMode {
 }
 
 /// Execute a tool call and return the result
+async fn execute_run_command_live(
+    app: &tauri::AppHandle,
+    label: &str,
+    tool_call_id: &str,
+    args: &serde_json::Value,
+    workspace_dir: &str,
+    mode: AgentMode,
+) -> String {
+    if mode != AgentMode::Agent {
+        return tool_error(
+            "MODE_RESTRICTED",
+            format!("run_command is disabled in {} mode. Switch to agent mode to run commands.", mode.as_str()),
+            false,
+        );
+    }
+    let command = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
+    let working_dir = args
+        .get("working_dir")
+        .and_then(|v| v.as_str())
+        .unwrap_or(workspace_dir);
+    let safe_working_dir = match ensure_path_in_workspace(working_dir, workspace_dir, false) {
+        Ok(path) => path,
+        Err(e) => return tool_error("PATH_OUTSIDE_WORKSPACE", e, false),
+    };
+
+    let timeout_secs = args
+        .get("timeout_secs")
+        .and_then(|v| v.as_u64())
+        .map(|s| s.clamp(5, 300))
+        .unwrap_or(120);
+
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let mut child = match tokio::process::Command::new(&shell)
+        .arg("-l")
+        .arg("-c")
+        .arg(command)
+        .current_dir(&safe_working_dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return tool_error("COMMAND_FAILED", format!("Error spawning command: {}", e), true),
+    };
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let started = std::time::Instant::now();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
+
+    if let Some(out) = stdout_pipe {
+        let tx_out = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(out).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_out.send((false, line));
+            }
+        });
+    }
+    if let Some(err) = stderr_pipe {
+        let tx_err = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_err.send((true, line));
+            }
+        });
+    }
+    drop(tx);
+
+    let mut stdout_buf = String::new();
+    let mut stderr_buf = String::new();
+    let mut pending_emit = String::new();
+    let mut last_emit = std::time::Instant::now();
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    let timed_out = loop {
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => {
+                let _ = child.kill().await;
+                break true;
+            }
+            item = rx.recv() => {
+                match item {
+                    Some((is_err, line)) => {
+                        if is_err {
+                            if !stderr_buf.is_empty() { stderr_buf.push('\n'); }
+                            stderr_buf.push_str(&line);
+                        } else {
+                            if !stdout_buf.is_empty() { stdout_buf.push('\n'); }
+                            stdout_buf.push_str(&line);
+                        }
+                        if pending_emit.len() < 4096 {
+                            if !pending_emit.is_empty() { pending_emit.push('\n'); }
+                            pending_emit.push_str(&line);
+                        }
+                        if last_emit.elapsed() >= std::time::Duration::from_millis(120) || pending_emit.len() >= 1024 {
+                            let chunk = std::mem::take(&mut pending_emit);
+                            let _ = app.emit_to(label, "agent_tool_output", json!({
+                                "tool_call_id": tool_call_id,
+                                "chunk": chunk,
+                                "elapsed_ms": started.elapsed().as_millis() as u64,
+                            }));
+                            last_emit = std::time::Instant::now();
+                        }
+                    }
+                    None => break false,
+                }
+            }
+        }
+    };
+
+    if !pending_emit.is_empty() {
+        let _ = app.emit_to(label, "agent_tool_output", json!({
+            "tool_call_id": tool_call_id,
+            "chunk": pending_emit,
+            "elapsed_ms": started.elapsed().as_millis() as u64,
+        }));
+    }
+
+    if timed_out {
+        return tool_error(
+            "COMMAND_TIMEOUT",
+            format!("Error: command timed out after {} seconds (pass timeout_secs up to 300 for longer builds/tests)", timeout_secs),
+            true,
+        );
+    }
+
+    let status = match child.wait().await {
+        Ok(s) => s,
+        Err(e) => return tool_error("COMMAND_FAILED", format!("Error waiting on command: {}", e), true),
+    };
+
+    let mut result = String::new();
+    if !stdout_buf.is_empty() {
+        result.push_str(&stdout_buf);
+    }
+    if !stderr_buf.is_empty() {
+        if !result.is_empty() {
+            result.push_str("\n--- stderr ---\n");
+        }
+        result.push_str(&stderr_buf);
+    }
+    if result.is_empty() {
+        result = format!("Command completed with exit code {}", status.code().unwrap_or(-1));
+    }
+    if result.len() > 20000 {
+        let total_bytes = result.len();
+        result = format!("{}\n\n... (truncated, {} total bytes)", truncate_utf8_head(&result, 20000), total_bytes);
+    }
+    tool_success(json!(result))
+}
+
 async fn execute_tool(
     name: &str,
     args: &serde_json::Value,
@@ -856,7 +1017,11 @@ async fn execute_tool(
             let limit = args.get("limit").and_then(|v| v.as_u64()).map(|v| v as usize);
             let full_path = match ensure_path_in_workspace(path, workspace_dir, false) {
                 Ok(path) => path,
-                Err(e) => return tool_error("PATH_OUTSIDE_WORKSPACE", e, false),
+                Err(e) => {
+                    let is_missing = e.contains("No such file or directory") || e.contains("cannot find the path");
+                    let code = if is_missing { "FILE_NOT_FOUND" } else { "PATH_OUTSIDE_WORKSPACE" };
+                    return tool_error(code, e, is_missing);
+                }
             };
             match tokio::fs::read_to_string(&full_path).await {
                 Ok(content) => {
@@ -1094,10 +1259,14 @@ async fn execute_tool(
             }
         }
         "list_files" => {
-            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
             let full_path = match ensure_path_in_workspace(path, workspace_dir, false) {
                 Ok(path) => path,
-                Err(e) => return tool_error("PATH_OUTSIDE_WORKSPACE", e, false),
+                Err(e) => {
+                    let is_missing = e.contains("No such file or directory") || e.contains("cannot find the path");
+                    let code = if is_missing { "FILE_NOT_FOUND" } else { "PATH_OUTSIDE_WORKSPACE" };
+                    return tool_error(code, e, is_missing);
+                }
             };
 
             match tokio::fs::read_dir(&full_path).await {
@@ -1105,7 +1274,13 @@ async fn execute_tool(
                     let mut items = Vec::new();
                     while let Ok(Some(entry)) = entries.next_entry().await {
                         let name = entry.file_name().to_string_lossy().to_string();
-                        if name.starts_with('.') || name == "node_modules" || name == "target" {
+                        if name == ".git"
+                            || name == ".DS_Store"
+                            || name == "node_modules"
+                            || name == "target"
+                            || name == ".venv"
+                            || name == "__pycache__"
+                        {
                             continue;
                         }
                         let is_dir = entry.file_type().await.map(|t| t.is_dir()).unwrap_or(false);
@@ -1119,10 +1294,14 @@ async fn execute_tool(
         }
         "search" => {
             let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
-            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+            let path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
             let full_path = match ensure_path_in_workspace(path, workspace_dir, false) {
                 Ok(path) => path,
-                Err(e) => return tool_error("PATH_OUTSIDE_WORKSPACE", e, false),
+                Err(e) => {
+                    let is_missing = e.contains("No such file or directory") || e.contains("cannot find the path");
+                    let code = if is_missing { "FILE_NOT_FOUND" } else { "PATH_OUTSIDE_WORKSPACE" };
+                    return tool_error(code, e, is_missing);
+                }
             };
 
             // Feature #4: load .clif-ignore and filter results
@@ -1233,39 +1412,71 @@ async fn execute_tool(
             }
         }
         "find_file" => {
-            let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let dir = args.get("dir").and_then(|v| v.as_str()).unwrap_or(workspace_dir);
+            let raw_name = args.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let dir = args.get("dir").and_then(|v| v.as_str()).unwrap_or(".");
             let full_path = match ensure_path_in_workspace(dir, workspace_dir, false) {
                 Ok(path) => path,
-                Err(e) => return tool_error("PATH_OUTSIDE_WORKSPACE", e, false),
+                Err(e) => {
+                    let is_missing = e.contains("No such file or directory") || e.contains("cannot find the path");
+                    let code = if is_missing { "FILE_NOT_FOUND" } else { "PATH_OUTSIDE_WORKSPACE" };
+                    return tool_error(code, e, is_missing);
+                }
             };
 
-            let output = tokio::process::Command::new("find")
-                .args([
-                    full_path.to_string_lossy().as_ref(),
-                    "-maxdepth", "5",
-                    "-iname", &format!("*{}*", name),
-                    "-not", "-path", "*/node_modules/*",
-                    "-not", "-path", "*/.git/*",
-                    "-not", "-path", "*/target/*",
-                    "-not", "-path", "*/__pycache__/*",
-                ])
-                .output()
-                .await;
+            let ws_root = workspace_root(workspace_dir).unwrap_or_else(|_| full_path.clone());
+            let needle = raw_name.trim_matches('*').to_lowercase();
+            let has_slash = needle.contains('/');
+            let mut results: Vec<String> = Vec::new();
 
-            match output {
-                Ok(out) => {
-                    let text = String::from_utf8_lossy(&out.stdout);
-                    let results: Vec<&str> = text.lines().take(30).collect();
-                    let value = if results.is_empty() {
-                        format!("No files found matching '{}'", name)
-                    } else {
-                        results.join("\n")
-                    };
-                    tool_success(json!(value))
+            for entry in walkdir::WalkDir::new(&full_path)
+                .max_depth(12)
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|e| {
+                    let fname = e.file_name().to_string_lossy();
+                    !(e.file_type().is_dir()
+                        && matches!(
+                            fname.as_ref(),
+                            "node_modules" | ".git" | "target" | "__pycache__" | ".venv" | "venv" | "dist" | ".next"
+                        ))
+                })
+                .filter_map(|e| e.ok())
+            {
+                if entry.depth() == 0 {
+                    continue;
                 }
-                Err(e) => tool_error("FIND_FAILED", format!("Find error: {}", e), true),
+                let p = entry.path();
+                let rel = p
+                    .strip_prefix(&ws_root)
+                    .unwrap_or(p)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let fname = entry.file_name().to_string_lossy().to_lowercase();
+                let matched = if needle.is_empty() {
+                    true
+                } else if has_slash {
+                    rel.to_lowercase().contains(&needle)
+                } else {
+                    fname.contains(&needle) || rel.to_lowercase().ends_with(&needle)
+                };
+                if matched {
+                    results.push(if entry.file_type().is_dir() {
+                        format!("{}/", rel)
+                    } else {
+                        rel
+                    });
+                    if results.len() >= 50 {
+                        break;
+                    }
+                }
             }
+
+            let value = if results.is_empty() {
+                format!("No files found matching '{}'", raw_name)
+            } else {
+                results.join("\n")
+            };
+            tool_success(json!(value))
         }
         "find_symbol" => {
             // Ranked symbol lookup against the local index. If the index
@@ -1408,9 +1619,23 @@ fn resolve_path(path: &str, workspace_dir: &str) -> String {
     }
 }
 
+fn effective_workspace_dir(workspace_dir: &str) -> PathBuf {
+    let trimmed = workspace_dir.trim();
+    if !trimmed.is_empty() {
+        return PathBuf::from(trimmed);
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            return PathBuf::from(home);
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
 fn workspace_root(workspace_dir: &str) -> Result<PathBuf, String> {
-    std::fs::canonicalize(workspace_dir)
-        .map_err(|e| format!("Failed to resolve workspace root '{}': {}", workspace_dir, e))
+    let base = effective_workspace_dir(workspace_dir);
+    std::fs::canonicalize(&base)
+        .map_err(|e| format!("Failed to resolve workspace root '{}': {}", base.display(), e))
 }
 
 fn canonicalize_existing_path(path: &Path) -> Result<PathBuf, String> {
@@ -1451,10 +1676,13 @@ fn canonicalize_for_write(path: &Path) -> Result<PathBuf, String> {
 
 fn ensure_path_in_workspace(path: &str, workspace_dir: &str, for_write: bool) -> Result<PathBuf, String> {
     let root = workspace_root(workspace_dir)?;
-    let joined = if Path::new(path).is_absolute() {
-        PathBuf::from(path)
+    let trimmed = path.trim();
+    let joined = if trimmed.is_empty() || trimmed == "." {
+        root.clone()
+    } else if Path::new(trimmed).is_absolute() {
+        PathBuf::from(trimmed)
     } else {
-        Path::new(workspace_dir).join(path)
+        root.join(trimmed)
     };
 
     let canonical = if for_write {
@@ -1524,7 +1752,14 @@ fn validate_tool_args(name: &str, args: &serde_json::Value) -> Result<(), String
             }
             Ok(())
         }
-        "list_files" => require_string("path"),
+        "list_files" => {
+            if let Some(v) = obj.get("path") {
+                if !v.is_string() && !v.is_null() {
+                    return Err("Field 'path' must be a string or null".to_string());
+                }
+            }
+            Ok(())
+        }
         "write_file" => {
             require_string("path")?;
             require_string("content")
@@ -1542,7 +1777,12 @@ fn validate_tool_args(name: &str, args: &serde_json::Value) -> Result<(), String
         }
         "search" => {
             require_string("query")?;
-            require_string("path")
+            if let Some(v) = obj.get("path") {
+                if !v.is_string() && !v.is_null() {
+                    return Err("Field 'path' must be a string or null".to_string());
+                }
+            }
+            Ok(())
         }
         "run_command" => {
             require_string("command")?;
@@ -1570,8 +1810,8 @@ fn validate_tool_args(name: &str, args: &serde_json::Value) -> Result<(), String
         "find_file" => {
             require_string("name")?;
             if let Some(v) = obj.get("dir") {
-                if !v.is_string() {
-                    return Err("Field 'dir' must be a string".to_string());
+                if !v.is_string() && !v.is_null() {
+                    return Err("Field 'dir' must be a string or null".to_string());
                 }
             }
             Ok(())
@@ -2679,6 +2919,7 @@ async fn run_agent_loop(
         if provider == "openrouter" {
             if let Some(obj) = request_body.as_object_mut() {
                 obj.insert("transforms".to_string(), json!(["middle-out"]));
+                obj.insert("include_reasoning".to_string(), json!(true));
             }
         }
 
@@ -2734,6 +2975,7 @@ async fn run_agent_loop(
             return Err(format!("API error {}: {}", status, body));
         }
         overflow_retries = 0;
+        let _ = app.emit_to(label, "agent_status", "Connected · streaming...");
 
         // Parse the streaming response
         let mut stream = response.bytes_stream();
@@ -2788,6 +3030,29 @@ async fn run_agent_loop(
                                     }
 
                                     if let Some(delta) = choice.get("delta") {
+                                        let mut reasoning_piece: Option<String> = delta
+                                            .get("reasoning")
+                                            .or_else(|| delta.get("reasoning_content"))
+                                            .and_then(|r| r.as_str())
+                                            .map(|s| s.to_string());
+                                        if reasoning_piece.is_none() {
+                                            if let Some(details) = delta.get("reasoning_details").and_then(|d| d.as_array()) {
+                                                let joined: String = details
+                                                    .iter()
+                                                    .filter_map(|item| item.get("text").or_else(|| item.get("summary")).and_then(|t| t.as_str()))
+                                                    .collect::<Vec<_>>()
+                                                    .join("");
+                                                if !joined.is_empty() {
+                                                    reasoning_piece = Some(joined);
+                                                }
+                                            }
+                                        }
+                                        if let Some(reasoning) = reasoning_piece {
+                                            if !reasoning.is_empty() {
+                                                let _ = app.emit_to(label, "agent_thinking", reasoning);
+                                            }
+                                        }
+
                                         if let Some(content) = delta.get("content").and_then(|c| c.as_str()) {
                                             assistant_content.push_str(content);
                                             let _ = app.emit_to(label, "agent_stream", content);
@@ -3170,9 +3435,9 @@ async fn run_agent_loop(
                 if !decision.approved {
                     "Command blocked by user.".to_string()
                 } else {
-                    // Execute with cancel-race
+                    // Execute with cancel-race + live stdout/stderr streaming
                     tokio::select! {
-                        res = execute_tool(&call.name, &args, &workspace_dir, Some(session_id), mode) => res,
+                        res = execute_run_command_live(&app, label, &call.id, &args, &workspace_dir, mode) => res,
                         _ = async {
                             loop {
                                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
