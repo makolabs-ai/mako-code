@@ -12,6 +12,7 @@ pub(super) async fn execute_run_command_live(
     args: &serde_json::Value,
     workspace_dir: &str,
     mode: AgentMode,
+    sandboxed: bool,
 ) -> String {
     if mode != AgentMode::Agent {
         return tool_error(
@@ -36,11 +37,8 @@ pub(super) async fn execute_run_command_live(
         .map(|s| s.clamp(5, 300))
         .unwrap_or(120);
 
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    let mut child = match tokio::process::Command::new(&shell)
-        .arg("-l")
-        .arg("-c")
-        .arg(command)
+    let mut cmd = mako_core::sandbox::build_tokio_shell_command(command, workspace_dir, sandboxed);
+    let mut child = match cmd
         .current_dir(&safe_working_dir)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -514,13 +512,8 @@ pub(super) async fn execute_tool(
                 .map(|s| s.clamp(5, 300))
                 .unwrap_or(120);
 
-            // Use login shell to inherit user's PATH (NVM, Homebrew, etc.)
-            // This sources .zprofile/.bash_profile before running the command.
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-            let child = match tokio::process::Command::new(&shell)
-                .arg("-l")
-                .arg("-c")
-                .arg(command)
+            let mut cmd = mako_core::sandbox::build_tokio_shell_command(command, workspace_dir, false);
+            let child = match cmd
                 .current_dir(&safe_working_dir)
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())

@@ -54,19 +54,19 @@ pub(crate) struct Cli {
     pub(crate) backend: Backend,
 
     /// API base URL (supports any OpenAI-compatible gateway: Mako Labs, New-API, OneAPI, LiteLLM)
-    #[arg(long, alias = "base-url", env = "CLIFCODE_API_URL")]
+    #[arg(long, alias = "base-url", env = "MAKO_API_URL")]
     pub(crate) api_url: Option<String>,
 
     /// API key
-    #[arg(long, env = "CLIFCODE_API_KEY")]
+    #[arg(long, env = "MAKO_API_KEY")]
     pub(crate) api_key: Option<String>,
 
     /// Model name for API calls
-    #[arg(long, alias = "model", env = "CLIFCODE_API_MODEL")]
+    #[arg(long, alias = "model", env = "MAKO_API_MODEL")]
     pub(crate) api_model: Option<String>,
 
     /// Response language (e.g. auto, en, zh, zh-CN, zh-TW, ja, ko, es)
-    #[arg(long, env = "CLIFCODE_LANG")]
+    #[arg(long, env = "MAKO_LANG")]
     pub(crate) lang: Option<String>,
 
     /// Working directory (defaults to cwd)
@@ -81,9 +81,13 @@ pub(crate) struct Cli {
     #[arg(long, short = 'p')]
     pub(crate) prompt: Option<String>,
 
-    /// Autonomy level: suggest, auto-edit, full-auto
+    /// Autonomy level for file edits: suggest, auto-edit
     #[arg(long, default_value = "auto-edit")]
     pub(crate) autonomy: String,
+
+    /// Command approval policy: ask (Ask Each) or semi-auto (Guarded + Seatbelt sandbox)
+    #[arg(long, default_value = "ask")]
+    pub(crate) approval: String,
 
     /// Resume a previous session by ID
     #[arg(long)]
@@ -170,7 +174,8 @@ pub(crate) fn print_help() {
         ui::RESET
     );
     let tools_cmds = [
-        ("mode", "Switch autonomy level"),
+        ("mode", "Switch file-edit autonomy level"),
+        ("approval", "Switch command approval mode (ask / semi-auto)"),
         ("lang", "Switch response language (auto, en, zh-CN, ja, ...)"),
         ("backend", "Show current backend"),
         ("config", "Re-run provider setup"),

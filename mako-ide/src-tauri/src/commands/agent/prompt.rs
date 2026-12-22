@@ -196,6 +196,19 @@ pub(super) fn mode_from_context(context: Option<&str>) -> AgentMode {
     }
 }
 
+pub(super) fn approval_mode_from_context(context: Option<&str>) -> mako_core::guardrails::ApprovalMode {
+    let Some(ctx) = context else {
+        return mako_core::guardrails::ApprovalMode::AskEach;
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(ctx) else {
+        return mako_core::guardrails::ApprovalMode::AskEach;
+    };
+    match parsed.get("approvalMode").and_then(|v| v.as_str()) {
+        Some(raw) => mako_core::guardrails::ApprovalMode::from_str_lossy(raw),
+        None => mako_core::guardrails::ApprovalMode::AskEach,
+    }
+}
+
 /// Execute a tool call and return the result
 
 pub(super) fn load_mako_ignore(workspace_dir: &str) -> Vec<String> {

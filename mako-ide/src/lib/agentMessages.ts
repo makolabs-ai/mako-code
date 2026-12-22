@@ -97,8 +97,22 @@ export function buildBackendMessages(messages: AgentMessage[]): BackendMessage[]
           function: { name: c.name, arguments: c.argsJson },
         })),
       });
+      const resolvedIds = new Set<string>();
       for (const r of pendingResults) {
+        resolvedIds.add(r.id);
         out.push({ role: "tool", tool_call_id: r.id, content: r.content });
+      }
+      // Synthesize a closed tool result for any tool_call interrupted mid-flight
+      // (e.g. via Stop or Queue "Send Now") so strict providers never reject
+      // the next turn with HTTP 400 due to an unanswered tool_call_id.
+      for (const c of pendingCalls) {
+        if (!resolvedIds.has(c.id)) {
+          out.push({
+            role: "tool",
+            tool_call_id: c.id,
+            content: "[Interrupted by user]",
+          });
+        }
       }
     } else {
       out.push({ role: "assistant", content: pendingText });

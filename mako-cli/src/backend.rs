@@ -48,6 +48,7 @@ impl ModelBackend {
         &self,
         messages: &[serde_json::Value],
         tools: Option<&serde_json::Value>,
+        session_id: Option<&str>,
     ) -> Result<ChatResponse> {
         match self {
             ModelBackend::Api {
@@ -55,7 +56,7 @@ impl ModelBackend {
                 key,
                 model,
                 max_tokens,
-            } => api_chat_with_tools(url, key.as_deref(), model, messages, *max_tokens, tools),
+            } => api_chat_with_tools(url, key.as_deref(), model, messages, *max_tokens, tools, session_id),
             ModelBackend::Stub => stub_response(messages),
         }
     }
@@ -65,6 +66,7 @@ impl ModelBackend {
         &self,
         messages: &[serde_json::Value],
         tools: Option<&serde_json::Value>,
+        session_id: Option<&str>,
     ) -> Result<ChatResponse> {
         match self {
             ModelBackend::Api {
@@ -72,9 +74,9 @@ impl ModelBackend {
                 key,
                 model,
                 max_tokens,
-            } => api_chat_stream(url, key.as_deref(), model, messages, *max_tokens, tools),
+            } => api_chat_stream(url, key.as_deref(), model, messages, *max_tokens, tools, session_id),
             // Local and stub don't support streaming — fall back
-            _ => self.chat_with_tools(messages, tools),
+            _ => self.chat_with_tools(messages, tools, session_id),
         }
     }
 }
@@ -165,6 +167,7 @@ fn api_chat_with_tools(
     messages: &[serde_json::Value],
     max_tokens: usize,
     tools: Option<&serde_json::Value>,
+    session_id: Option<&str>,
 ) -> Result<ChatResponse> {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
 
@@ -179,7 +182,13 @@ fn api_chat_with_tools(
         body["tools"] = tools.clone();
     }
 
-    let mut req = ureq::post(&url).set("Content-Type", "application/json");
+    let mut req = ureq::post(&url)
+        .set("Content-Type", "application/json")
+        .set("HTTP-Referer", "https://makolabs.org")
+        .set("X-Title", "Mako CLI");
+    if let Some(sid) = session_id {
+        req = req.set("X-Session-Id", sid);
+    }
 
     if let Some(key) = api_key {
         req = req.set("Authorization", &format!("Bearer {key}"));
@@ -240,6 +249,7 @@ fn api_chat_stream(
     messages: &[serde_json::Value],
     max_tokens: usize,
     tools: Option<&serde_json::Value>,
+    session_id: Option<&str>,
 ) -> Result<ChatResponse> {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
 
@@ -256,7 +266,13 @@ fn api_chat_stream(
         body["tools"] = tools.clone();
     }
 
-    let mut req = ureq::post(&url).set("Content-Type", "application/json");
+    let mut req = ureq::post(&url)
+        .set("Content-Type", "application/json")
+        .set("HTTP-Referer", "https://makolabs.org")
+        .set("X-Title", "Mako CLI");
+    if let Some(sid) = session_id {
+        req = req.set("X-Session-Id", sid);
+    }
     if let Some(key) = api_key {
         req = req.set("Authorization", &format!("Bearer {key}"));
     }

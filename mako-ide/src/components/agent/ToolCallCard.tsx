@@ -12,6 +12,8 @@ export interface PendingCommand {
   command: string;
   toolCallId: string;
   prefix?: string;
+  reason?: string;
+  hardDenied?: boolean;
 }
 
 const ToolCallCard: Component<{
@@ -282,67 +284,93 @@ const ToolCallCard: Component<{
         </Show>
       </button>
 
-      {/* Inline approval buttons for run_command */}
+      {/* Inline approval buttons + guardrail reason for run_command */}
       <Show when={isPendingApproval()}>
-        <div
-          class="flex items-center gap-2 px-3 py-2"
-          style={{ "border-top": "1px solid var(--border-muted)" }}
-        >
-          <button
-            class="flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors"
-            style={{
-              background: "var(--accent-primary)",
-              color: "var(--accent-text)",
-              border: "none",
-              cursor: "pointer",
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              const pending = props.pendingCommand?.();
-              if (pending) props.onApprove?.(pending.sessionId, true, false);
-            }}
-          >
-            Allow
-          </button>
-          <button
-            class="flex-1 rounded-md py-1.5 px-2 text-xs font-semibold transition-colors truncate"
-            style={{
-              background: "color-mix(in srgb, var(--accent-green) 14%, transparent)",
-              color: "var(--accent-green)",
-              border: "1px solid color-mix(in srgb, var(--accent-green) 30%, transparent)",
-              cursor: "pointer",
-            }}
-            title={
-              props.pendingCommand?.()?.prefix
-                ? `Always allow "${props.pendingCommand?.()?.prefix}" commands in this chat`
-                : "Always allow this command prefix in this chat"
-            }
-            onClick={(e) => {
-              e.stopPropagation();
-              const pending = props.pendingCommand?.();
-              if (pending) props.onApprove?.(pending.sessionId, true, true);
-            }}
-          >
-            {props.pendingCommand?.()?.prefix
-              ? `Always (${props.pendingCommand?.()?.prefix})`
-              : "Always Allow"}
-          </button>
-          <button
-            class="flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors"
-            style={{
-              background: "color-mix(in srgb, var(--accent-red) 12%, transparent)",
-              color: "var(--accent-red)",
-              border: "1px solid color-mix(in srgb, var(--accent-red) 25%, transparent)",
-              cursor: "pointer",
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              const pending = props.pendingCommand?.();
-              if (pending) props.onApprove?.(pending.sessionId, false, false);
-            }}
-          >
-            Block
-          </button>
+        <div style={{ "border-top": "1px solid var(--border-muted)" }}>
+          <Show when={props.pendingCommand?.()?.reason}>
+            <div
+              class="flex items-center gap-1.5 px-3 pt-2 pb-0.5 text-[11px]"
+              style={{
+                color: props.pendingCommand?.()?.hardDenied
+                  ? "var(--accent-red)"
+                  : "var(--accent-yellow)",
+              }}
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="shrink-0"
+              >
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+              <span class="font-medium leading-tight">{props.pendingCommand?.()?.reason}</span>
+            </div>
+          </Show>
+          <div class="flex items-center gap-2 px-3 py-2">
+            <button
+              class="flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                background: "var(--accent-primary)",
+                color: "var(--accent-text)",
+                border: "none",
+                cursor: "pointer",
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                const pending = props.pendingCommand?.();
+                if (pending) props.onApprove?.(pending.sessionId, true, false);
+              }}
+            >
+              Allow Once
+            </button>
+            <Show when={!props.pendingCommand?.()?.hardDenied}>
+              <button
+                class="flex-1 rounded-md py-1.5 px-2 text-xs font-semibold transition-colors truncate"
+                style={{
+                  background: "color-mix(in srgb, var(--accent-green) 14%, transparent)",
+                  color: "var(--accent-green)",
+                  border: "1px solid color-mix(in srgb, var(--accent-green) 30%, transparent)",
+                  cursor: "pointer",
+                }}
+                title={
+                  props.pendingCommand?.()?.prefix
+                    ? `Always allow "${props.pendingCommand?.()?.prefix}" commands in this chat`
+                    : "Always allow this command prefix in this chat"
+                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const pending = props.pendingCommand?.();
+                  if (pending) props.onApprove?.(pending.sessionId, true, true);
+                }}
+              >
+                {props.pendingCommand?.()?.prefix
+                  ? `Always (${props.pendingCommand?.()?.prefix})`
+                  : "Always Allow"}
+              </button>
+            </Show>
+            <button
+              class="flex-1 rounded-md py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                background: "color-mix(in srgb, var(--accent-red) 12%, transparent)",
+                color: "var(--accent-red)",
+                border: "1px solid color-mix(in srgb, var(--accent-red) 25%, transparent)",
+                cursor: "pointer",
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                const pending = props.pendingCommand?.();
+                if (pending) props.onApprove?.(pending.sessionId, false, false);
+              }}
+            >
+              Block
+            </button>
+          </div>
         </div>
       </Show>
 

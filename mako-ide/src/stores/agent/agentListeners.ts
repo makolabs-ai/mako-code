@@ -1,10 +1,6 @@
 import { produce } from "solid-js/store";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { invoke } from "@tauri-apps/api/core";
-import type { AgentContext, AgentMessage, ToolCall } from "../../types/agent";
-import { settings } from "../settingsStore";
-import { projectRoot } from "../fileStore";
-import { buildBackendMessages } from "../../lib/agentMessages";
+import type { AgentContext, ToolCall } from "../../types/agent";
 import {
   logDebugToolStart,
   appendDebugToolOutput,
@@ -12,10 +8,10 @@ import {
   logDebugEntry,
 } from "../debugStore";
 import {
-  agentMessages, setAgentMessages,
-  setAgentStreaming, setAgentSessionId, setAgentError,
+  setAgentMessages,
+  setAgentStreaming, agentSessionId, setAgentSessionId, setAgentError,
   setAgentTokens, setAgentStatus, agentThinking, setAgentThinking,
-  agentTurnStartedAt, setAgentTurnStartedAt, activeAgentTab,
+  agentTurnStartedAt, setAgentTurnStartedAt,
   queuedMessages, setQueuedMessages,
   scheduleSave, genId,
 } from "./agentState";
@@ -101,13 +97,6 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
           })
         );
         setAgentStreaming(false);
-        // Process queued messages
-        const queue = queuedMessages();
-        if (queue.length > 0) {
-          const nextMsg = queue[0];
-          setQueuedMessages(prev => prev.slice(1));
-          setTimeout(() => _doSendAgentMessage(nextMsg), 100);
-        }
         return;
       }
       
@@ -329,7 +318,13 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
   );
 
   unlisteners.push(
-    await appWindow.listen<void>("agent_done", () => {
+    await appWindow.listen<string | null>("agent_done", (event) => {
+      // Ignore stale completion events from a previously interrupted session
+      const doneSid = typeof event.payload === "string" ? event.payload : null;
+      const curSid = agentSessionId();
+      if (doneSid && curSid && doneSid !== curSid) {
+        return;
+      }
       setAgentStreaming(false);
       setAgentMessages(
         produce((msgs) => {
@@ -340,55 +335,12 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
         })
       );
       scheduleSave(); // persist after each completed turn
-      // Process queued messages
+      // Drain next queued message once (single source of truth)
       const queue = queuedMessages();
       if (queue.length > 0) {
         const nextMsg = queue[0];
         setQueuedMessages(prev => prev.slice(1));
-        setTimeout(() => {
-          const userMsg: AgentMessage = {
-            id: genId(),
-            role: "user",
-            content: nextMsg,
-            timestamp: Date.now(),
-            status: "done",
-          };
-          setAgentMessages(produce((msgs) => msgs.push(userMsg)));
-          scheduleSave();
-          setAgentStreaming(true);
-          setAgentError(null);
-
-          const messages = buildBackendMessages([...agentMessages]);
-
-          const s = settings();
-          const workspaceDir = projectRoot() || "";
-
-          invoke("agent_chat", {
-            messages,
-            model: s.aiModel,
-            apiKey: null,
-            provider: s.aiProvider,
-            workspaceDir,
-            context: null,
-            conversationId: activeAgentTab(),
-          })
-            .then((sid) => setAgentSessionId(sid as string))
-            .catch((e) => {
-              setAgentStreaming(false);
-              setAgentError(String(e));
-              setAgentMessages(
-                produce((msgs) => {
-                  msgs.push({
-                    id: genId(),
-                    role: "system",
-                    content: `Failed to send message: ${e}`,
-                    timestamp: Date.now(),
-                    status: "error",
-                  });
-                })
-              );
-            });
-        }, 100);
+        setTimeout(() => _doSendAgentMessage(nextMsg), 80);
       }
     })
   );

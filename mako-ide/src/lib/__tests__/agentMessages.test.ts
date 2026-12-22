@@ -214,4 +214,33 @@ describe("buildBackendMessages", () => {
       "brand new follow-up",
     ]);
   });
+
+  it("synthesizes interrupted tool results for unanswered in-flight tool calls", () => {
+    const out = buildBackendMessages([
+      um("run tests"),
+      am("running now"),
+      tc("call_interrupted", "run_command", { command: "cargo test" }),
+      um("actually stop and check lint first"),
+    ]);
+    expect(out).toEqual([
+      { role: "user", content: "run tests", images: undefined },
+      {
+        role: "assistant",
+        content: "running now",
+        tool_calls: [
+          {
+            id: "call_interrupted",
+            type: "function",
+            function: { name: "run_command", arguments: '{"command":"cargo test"}' },
+          },
+        ],
+      },
+      {
+        role: "tool",
+        tool_call_id: "call_interrupted",
+        content: "[Interrupted by user]",
+      },
+      { role: "user", content: "actually stop and check lint first", images: undefined },
+    ]);
+  });
 });

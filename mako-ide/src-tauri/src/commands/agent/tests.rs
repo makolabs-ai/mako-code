@@ -101,11 +101,11 @@ use std::collections::HashMap;
 
     #[test]
     fn model_context_budget_matches_architectures() {
-        assert_eq!(model_context_budget("mako/mako-1-flash"), (140_000, 28_000));
-        assert_eq!(model_context_budget("anthropic/claude-sonnet-5.5"), (150_000, 30_000));
-        assert_eq!(model_context_budget("google/gemini-4-neon"), (200_000, 32_000));
-        assert_eq!(model_context_budget("deepseek/deepseek-v4.1-flash"), (100_000, 22_000));
-        assert_eq!(model_context_budget("local-custom-model"), (96_000, 20_000));
+        assert_eq!(model_context_budget("mako/mako-1-flash"), (140_000, 32_000));
+        assert_eq!(model_context_budget("anthropic/claude-sonnet-5.5"), (150_000, 34_000));
+        assert_eq!(model_context_budget("google/gemini-4-neon"), (200_000, 36_000));
+        assert_eq!(model_context_budget("deepseek/deepseek-v4.1-flash"), (100_000, 28_000));
+        assert_eq!(model_context_budget("local-custom-model"), (96_000, 24_000));
     }
 
     #[test]

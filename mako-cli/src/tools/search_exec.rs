@@ -136,26 +136,76 @@ pub(super) fn exec_search(workspace: &str, query: &str, path: Option<&str>) -> T
     }
 }
 
-pub(super) fn exec_run_command(workspace: &str, command: &str, confirm: bool) -> ToolResult {
+pub(super) fn exec_run_command(
+    workspace: &str,
+    command: &str,
+    approval_mode: mako_core::guardrails::ApprovalMode,
+    consecutive_auto: &mut usize,
+) -> ToolResult {
     ui::print_tool_action("run", command);
 
-    if confirm && !ui::confirm("Run this command?") {
-        return ToolResult {
-            success: false,
-            output: "User declined the command".into(),
-        };
-    }
+    let decision = mako_core::guardrails::evaluate_command(
+        command,
+        approval_mode,
+        workspace,
+        false,
+        *consecutive_auto,
+    );
 
-    const TIMEOUT_SECS: u64 = 30;
+    let sandboxed = match decision {
+        mako_core::guardrails::GuardrailDecision::AutoApprove { sandboxed } => {
+            *consecutive_auto += 1;
+            mako_core::audit::log_command_audit(
+                workspace,
+                approval_mode.as_str(),
+                command,
+                "auto_approved",
+                sandboxed,
+                None,
+            );
+            sandboxed
+        }
+        mako_core::guardrails::GuardrailDecision::RequireApproval { reason, hard_denied } => {
+            *consecutive_auto = 0;
+            if hard_denied {
+                ui::print_error(&format!("    [!] {reason}"));
+            } else {
+                ui::print_dim(&format!("    [guard] {reason}"));
+            }
+            if !ui::confirm("Run this command?") {
+                mako_core::audit::log_command_audit(
+                    workspace,
+                    approval_mode.as_str(),
+                    command,
+                    "user_denied",
+                    false,
+                    Some(&reason),
+                );
+                return ToolResult {
+                    success: false,
+                    output: "User declined the command".into(),
+                };
+            }
+            mako_core::audit::log_command_audit(
+                workspace,
+                approval_mode.as_str(),
+                command,
+                "user_approved",
+                false,
+                Some(&reason),
+            );
+            false
+        }
+    };
+
+    const TIMEOUT_SECS: u64 = 60;
     let ws = workspace.to_string();
     let cmd = command.to_string();
     let (tx, rx) = std::sync::mpsc::channel();
 
     std::thread::spawn(move || {
-        let result = std::process::Command::new("sh")
-            .args(["-c", &cmd])
-            .current_dir(&ws)
-            .output();
+        let mut child = mako_core::sandbox::build_std_shell_command(&cmd, &ws, sandboxed);
+        let result = child.output();
         let _ = tx.send(result);
     });
 

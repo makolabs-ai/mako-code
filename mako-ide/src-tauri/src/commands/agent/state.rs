@@ -6,6 +6,25 @@ use std::sync::{Arc, Mutex};
 pub(super) static AGENT_SESSIONS: std::sync::LazyLock<Arc<Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(HashMap::new())));
 
+// Latest active session_id per Tauri window label so a superseded/stopped run
+// never emits stale `[DONE]` or `agent_done` events over a force-pushed run.
+pub(super) static ACTIVE_WINDOW_SESSION: std::sync::LazyLock<Mutex<HashMap<String, String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(super) fn set_active_window_session(label: &str, session_id: &str) {
+    if let Ok(mut map) = ACTIVE_WINDOW_SESSION.lock() {
+        map.insert(label.to_string(), session_id.to_string());
+    }
+}
+
+pub(super) fn is_active_window_session(label: &str, session_id: &str) -> bool {
+    ACTIVE_WINDOW_SESSION
+        .lock()
+        .ok()
+        .and_then(|m| m.get(label).map(|cur| cur == session_id))
+        .unwrap_or(true)
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct CommandApproval {
     pub(super) approved: bool,
@@ -133,35 +152,13 @@ pub(super) fn command_prefix(cmd: &str) -> String {
 }
 
 /// Returns true if a shell command is a strictly read-only inspection command
-/// without shell chaining, redirection, or subshells.
+/// without shell chaining, redirection, or subshells (delegates to `mako-core`).
 pub(super) fn is_safe_readonly_command(cmd: &str) -> bool {
-    let t = cmd.trim();
-    if t.is_empty()
-        || t.contains(';')
-        || t.contains("&&")
-        || t.contains("||")
-        || t.contains('|')
-        || t.contains('>')
-        || t.contains('<')
-        || t.contains('`')
-        || t.contains("$(")
-    {
-        return false;
-    }
-    let parts: Vec<&str> = t.split_whitespace().collect();
-    match parts.as_slice() {
-        ["ls" | "pwd" | "which" | "whoami" | "uname" | "wc" | "cat" | "head" | "tail" | "rg" | "grep" | "mdfind", ..] => true,
-        ["git", "status" | "diff" | "log" | "branch" | "show" | "rev-parse", ..] => true,
-        ["cargo", "check" | "test" | "metadata" | "tree", ..] => true,
-        ["node" | "rustc" | "cargo" | "npm" | "tsc", "--version" | "-v" | "-V"] => true,
-        _ => false,
-    }
+    mako_core::guardrails::is_safe_readonly_command(cmd)
 }
 
-pub(super) fn is_command_auto_approved(session_id: &str, cmd: &str) -> bool {
-    if is_safe_readonly_command(cmd) {
-        return true;
-    }
+/// Returns true if the user explicitly clicked "Always (<prefix>)" for this command's prefix.
+pub(super) fn is_prefix_always_allowed(session_id: &str, cmd: &str) -> bool {
     let conv = conv_for_session(session_id);
     let prefix = command_prefix(cmd);
     if prefix.is_empty() {

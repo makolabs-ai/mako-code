@@ -32,6 +32,8 @@ pub(super) async fn run_agent_loop(
         context.as_deref(),
     )
     .await;
+    let approval_mode = approval_mode_from_context(context.as_deref());
+    let mut consecutive_auto_cmds: usize = 0;
 
     let raw_tools = filter_tools_for_mode(tool_definitions(), mode);
     let tools = if provider == "openai" { raw_tools } else { strip_openai_fields(raw_tools) };
@@ -557,8 +559,10 @@ pub(super) async fn run_agent_loop(
         for call in &prepared[sequential_start..] {
             // Check cancellation before each tool execution
             if cancel_rx.try_recv().is_ok() {
-                let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
-                let _ = app.emit_to(label, "agent_stream", "[DONE]");
+                if is_active_window_session(label, session_id) {
+                    let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
+                    let _ = app.emit_to(label, "agent_stream", "[DONE]");
+                }
                 return Ok(());
             }
 
@@ -659,58 +663,76 @@ pub(super) async fn run_agent_loop(
                 .await
             } else if call.name == "run_command" {
                 let command_preview = args.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let auto_approved = is_command_auto_approved(session_id, &command_preview);
+                let prefix_allowed = is_prefix_always_allowed(session_id, &command_preview);
+                let eval = mako_core::guardrails::evaluate_command(
+                    &command_preview,
+                    approval_mode,
+                    &workspace_dir,
+                    prefix_allowed,
+                    consecutive_auto_cmds,
+                );
 
-                let decision = if auto_approved {
-                    CommandApproval { approved: true, always_allow: false }
-                } else {
-                    let (approval_tx, approval_rx) = tokio::sync::oneshot::channel::<CommandApproval>();
-                    {
-                        let mut approvals = COMMAND_APPROVALS.lock().unwrap_or_else(|e| e.into_inner());
-                        approvals.insert(session_id.to_string(), approval_tx);
+                let (approved, sandboxed) = match eval {
+                    mako_core::guardrails::GuardrailDecision::AutoApprove { sandboxed } => {
+                        consecutive_auto_cmds += 1;
+                        mako_core::audit::log_command_audit(&workspace_dir, approval_mode.as_str(), &command_preview, "auto_approved", sandboxed, None);
+                        (true, sandboxed)
                     }
-
-                    let _ = app.emit_to(label, "agent_command_approval", json!({
-                        "session_id": session_id,
-                        "command": command_preview,
-                        "prefix": command_prefix(&command_preview),
-                        "tool_call_id": call.id,
-                    }));
-
-                    // Wait for approval or cancel
-                    tokio::select! {
-                        res = approval_rx => res.unwrap_or(CommandApproval { approved: false, always_allow: false }),
-                        _ = async {
-                            loop {
-                                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                                if cancel_rx.try_recv().is_ok() { break; }
-                            }
-                        } => {
-                            let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
-                            let _ = app.emit_to(label, "agent_stream", "[DONE]");
-                            return Ok(());
+                    mako_core::guardrails::GuardrailDecision::RequireApproval { reason, hard_denied } => {
+                        consecutive_auto_cmds = 0;
+                        let (approval_tx, approval_rx) = tokio::sync::oneshot::channel::<CommandApproval>();
+                        {
+                            let mut approvals = COMMAND_APPROVALS.lock().unwrap_or_else(|e| e.into_inner());
+                            approvals.insert(session_id.to_string(), approval_tx);
                         }
+                        let _ = app.emit_to(label, "agent_command_approval", json!({
+                            "session_id": session_id,
+                            "command": command_preview,
+                            "prefix": command_prefix(&command_preview),
+                            "tool_call_id": call.id,
+                            "reason": reason,
+                            "hard_denied": hard_denied,
+                        }));
+                        let decision = tokio::select! {
+                            res = approval_rx => res.unwrap_or(CommandApproval { approved: false, always_allow: false }),
+                            _ = async {
+                                loop {
+                                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                                    if cancel_rx.try_recv().is_ok() { break; }
+                                }
+                            } => {
+                                if is_active_window_session(label, session_id) {
+                                    let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
+                                    let _ = app.emit_to(label, "agent_stream", "[DONE]");
+                                }
+                                return Ok(());
+                            }
+                        };
+                        if decision.approved && decision.always_allow && !hard_denied {
+                            remember_approved_command(session_id, &command_preview);
+                        }
+                        let tag = if decision.approved { "user_approved" } else { "user_denied" };
+                        mako_core::audit::log_command_audit(&workspace_dir, approval_mode.as_str(), &command_preview, tag, false, Some(&reason));
+                        (decision.approved, false)
                     }
                 };
 
-                if decision.approved && decision.always_allow {
-                    remember_approved_command(session_id, &command_preview);
-                }
-
-                if !decision.approved {
+                if !approved {
                     "Command blocked by user.".to_string()
                 } else {
                     // Execute with cancel-race + live stdout/stderr streaming
                     tokio::select! {
-                        res = execute_run_command_live(&app, label, &call.id, &args, &workspace_dir, mode) => res,
+                        res = execute_run_command_live(&app, label, &call.id, &args, &workspace_dir, mode, sandboxed) => res,
                         _ = async {
                             loop {
                                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                                 if cancel_rx.try_recv().is_ok() { break; }
                             }
                         } => {
-                            let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
-                            let _ = app.emit_to(label, "agent_stream", "[DONE]");
+                            if is_active_window_session(label, session_id) {
+                                let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
+                                let _ = app.emit_to(label, "agent_stream", "[DONE]");
+                            }
                             return Ok(());
                         }
                     }

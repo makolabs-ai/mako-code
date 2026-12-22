@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    "mako-core",
+    "mako-cli",
+    "mako-ide/src-tauri",
+]
+
+[profile.release]
+opt-level = 3
+lto = true

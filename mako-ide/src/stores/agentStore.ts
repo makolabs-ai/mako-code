@@ -27,11 +27,35 @@ import {
   ensurePrChat, clearAgentState,
 } from "./agent/agentTabs";
 
+let lastAgentContext: AgentContext | undefined;
+
+function settleInterruptedMessages() {
+  setAgentMessages(
+    produce((msgs) => {
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const m = msgs[i];
+        if (m.status === "streaming" || m.status === "pending") {
+          m.status = m.role === "tool_call" ? "error" : "done";
+        }
+        if (m.role === "tool_call" && m.toolCalls?.[0]) {
+          const tc = m.toolCalls[0];
+          if (tc.status === "running" || tc.status === "pending") {
+            tc.status = "error";
+            if (!tc.result) tc.result = "[Interrupted by user]";
+            if (tc.startedAt) tc.durationMs = Date.now() - tc.startedAt;
+          }
+        }
+      }
+    })
+  );
+}
+
 function _doSendAgentMessage(
   userMessage: string,
   modelOverride?: string,
   context?: AgentContext
 ) {
+  const effectiveCtx = context ?? lastAgentContext;
   const userMsg: AgentMessage = {
     id: genId(),
     role: "user",
@@ -44,6 +68,7 @@ function _doSendAgentMessage(
   setAgentError(null);
   setAgentThinking("");
   setAgentTurnStartedAt(Date.now());
+  setAgentStatus("Thinking...");
   setAgentStreaming(true);
   scheduleSave();
 
@@ -52,16 +77,18 @@ function _doSendAgentMessage(
   const s = settings();
   const workspaceDir = projectRoot() || "";
 
-  invoke("agent_chat", {
+  invoke<string>("agent_chat", {
     messages,
     model: modelOverride || s.aiModel,
     apiKey: null,
     provider: s.aiProvider,
     workspaceDir,
-    context: context ? JSON.stringify(context) : null,
+    context: effectiveCtx ? JSON.stringify(effectiveCtx) : null,
     conversationId: activeAgentTab(),
   })
-    .then((sid) => setAgentSessionId(sid as string))
+    .then((sid) => {
+      if (sid) setAgentSessionId(sid);
+    })
     .catch((e) => {
       setAgentStreaming(false);
       setAgentError(String(e));
@@ -85,6 +112,7 @@ async function initAgentListeners() {
 }
 
 async function sendAgentMessage(content: string, context?: AgentContext, modelOverride?: string, images?: string[]) {
+  if (context) lastAgentContext = context;
   // If agent is running, queue the message
   if (agentStreaming()) {
     setQueuedMessages(prev => [...prev, content]);
@@ -101,6 +129,9 @@ async function sendAgentMessage(content: string, context?: AgentContext, modelOv
   };
   setAgentMessages(produce((msgs) => msgs.push(userMsg)));
   scheduleSave();
+  setAgentThinking("");
+  setAgentTurnStartedAt(Date.now());
+  setAgentStatus("Thinking...");
   setAgentStreaming(true);
   setAgentError(null);
 
@@ -110,7 +141,7 @@ async function sendAgentMessage(content: string, context?: AgentContext, modelOv
   const workspaceDir = projectRoot() || "";
 
   try {
-    await invoke("agent_chat", {
+    const newSid = await invoke<string>("agent_chat", {
       messages,
       model: modelOverride || s.aiModel,
       apiKey: null,
@@ -119,6 +150,7 @@ async function sendAgentMessage(content: string, context?: AgentContext, modelOv
       context: context ? JSON.stringify(context) : null,
       conversationId: activeAgentTab(),
     });
+    if (newSid) setAgentSessionId(newSid);
   } catch (e) {
     setAgentStreaming(false);
     setAgentError(String(e));
@@ -145,11 +177,24 @@ async function stopAgent() {
       // ignore
     }
   }
+  settleInterruptedMessages();
+  setAgentThinking("");
+  setAgentTurnStartedAt(0);
+  setAgentStatus("");
   setAgentStreaming(false);
 }
 
-async function forcePushAgent(content: string, context?: AgentContext, modelOverride?: string, images?: string[]) {
-  // Stop current agent and clear queue
+async function forcePushAgent(
+  content: string,
+  context?: AgentContext,
+  modelOverride?: string,
+  images?: string[],
+  clearQueue = false
+) {
+  if (context) lastAgentContext = context;
+  const effectiveCtx = context ?? lastAgentContext;
+
+  // Interrupt current session cleanly and settle any in-flight tool cards
   const sid = agentSessionId();
   if (sid) {
     try {
@@ -158,10 +203,12 @@ async function forcePushAgent(content: string, context?: AgentContext, modelOver
       // ignore
     }
   }
-  setAgentStreaming(false);
-  setQueuedMessages([]);
+  settleInterruptedMessages();
+  if (clearQueue) {
+    setQueuedMessages([]);
+  }
 
-  // Send new message immediately
+  // Send new message immediately on a fresh session (backend supersedes old session_id)
   const userMsg: AgentMessage = {
     id: genId(),
     role: "user",
@@ -172,6 +219,9 @@ async function forcePushAgent(content: string, context?: AgentContext, modelOver
   };
   setAgentMessages(produce((msgs) => msgs.push(userMsg)));
   scheduleSave();
+  setAgentThinking("");
+  setAgentTurnStartedAt(Date.now());
+  setAgentStatus("Thinking...");
   setAgentStreaming(true);
   setAgentError(null);
 
@@ -181,15 +231,16 @@ async function forcePushAgent(content: string, context?: AgentContext, modelOver
   const workspaceDir = projectRoot() || "";
 
   try {
-    await invoke("agent_chat", {
+    const newSid = await invoke<string>("agent_chat", {
       messages,
       model: modelOverride || s.aiModel,
       apiKey: null,
       provider: s.aiProvider,
       workspaceDir,
-      context: context ? JSON.stringify(context) : null,
+      context: effectiveCtx ? JSON.stringify(effectiveCtx) : null,
       conversationId: activeAgentTab(),
     });
+    if (newSid) setAgentSessionId(newSid);
   } catch (e) {
     setAgentStreaming(false);
     setAgentError(String(e));

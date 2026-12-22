@@ -57,6 +57,7 @@ export interface AgentContext {
   activeFile?: string;
   gitBranch?: string;
   agentMode?: "agent" | "ask" | "plan";
+  approvalMode?: "ask" | "semi-auto";
   reviewPr?: {
     number: number;
     title: string;

@@ -211,7 +211,7 @@ pub async fn agent_chat(
     workspace_dir: String,
     context: Option<String>,
     conversation_id: Option<String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let session_id = Uuid::new_v4().to_string();
     let app = window.app_handle().clone();
     let label = window.label().to_string();
@@ -255,6 +255,9 @@ pub async fn agent_chat(
         todos.entry(conv_id.clone()).or_insert_with(Vec::new);
     }
 
+    // Mark this session as the latest active run for this window before spawning
+    set_active_window_session(&label, &session_id);
+
     // Emit session ID to frontend so it can call agent_stop
     let _ = window.emit("agent_session_id", &session_id);
 
@@ -275,12 +278,14 @@ pub async fn agent_chat(
         )
         .await;
 
-        if let Err(e) = result {
-            let _ = app.emit_to(&label, "agent_error", e);
-        }
+        if is_active_window_session(&label, &sid) {
+            if let Err(e) = result {
+                let _ = app.emit_to(&label, "agent_error", e);
+            }
 
-        let _ = app.emit_to(&label, "agent_status", "");
-        let _ = app.emit_to(&label, "agent_done", ());
+            let _ = app.emit_to(&label, "agent_status", "");
+            let _ = app.emit_to(&label, "agent_done", &sid);
+        }
 
         if let Ok(mut sessions) = AGENT_SESSIONS.lock() {
             sessions.remove(&sid);
@@ -294,7 +299,7 @@ pub async fn agent_chat(
         }
     });
 
-    Ok(())
+    Ok(session_id)
 }
 
 
@@ -306,6 +311,11 @@ pub async fn agent_stop(session_id: String) -> Result<(), String> {
             .map_err(|e| format!("Failed to lock sessions: {}", e))?;
         sessions.remove(&session_id)
     };
+
+    // Wake any pending command-approval wait immediately when stopping
+    if let Ok(mut approvals) = COMMAND_APPROVALS.lock() {
+        approvals.remove(&session_id);
+    }
 
     match cancel_tx {
         Some(tx) => {
@@ -501,12 +511,14 @@ pub async fn mako_init_project(
 
             if name == "submit" {
                 let summary = args.get("summary").and_then(|v| v.as_str()).unwrap_or("Project analyzed");
+                let mako_path = clif_dir.join("MAKO.md");
                 let clif_path = clif_dir.join("CLIF.md");
-                let exists = clif_path.exists();
+                let exists = mako_path.exists() || clif_path.exists();
+                let out_path = if mako_path.exists() { mako_path } else { clif_path };
                 let _ = app.emit_to(&label, "mako_init_done", json!({
                     "success": exists,
                     "message": summary,
-                    "path": clif_path.to_string_lossy(),
+                    "path": out_path.to_string_lossy(),
                     "elapsed_secs": start_time.elapsed().as_secs(),
                 }));
                 let mut sessions = AGENT_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
@@ -519,11 +531,14 @@ pub async fn mako_init_project(
         }
     }
 
+    let mako_path = clif_dir.join("MAKO.md");
     let clif_path = clif_dir.join("CLIF.md");
+    let exists = mako_path.exists() || clif_path.exists();
+    let out_path = if mako_path.exists() { mako_path } else { clif_path };
     let _ = app.emit_to(&label, "mako_init_done", json!({
-        "success": clif_path.exists(),
+        "success": exists,
         "message": "Analysis complete",
-        "path": clif_path.to_string_lossy(),
+        "path": out_path.to_string_lossy(),
     }));
     let mut sessions = AGENT_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
     sessions.remove(&session_id);

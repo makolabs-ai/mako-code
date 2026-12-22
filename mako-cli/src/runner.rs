@@ -13,6 +13,8 @@ pub(crate) fn run_turn(
     input: &str,
     workspace: &mut String,
     autonomy: &Autonomy,
+    approval_mode: mako_core::guardrails::ApprovalMode,
+    session_id: &str,
 ) -> Result<backend::TokenUsage> {
     // Add the user message to the ongoing conversation
     conv.messages
@@ -21,6 +23,8 @@ pub(crate) fn run_turn(
     let tool_defs = tools::tool_definitions();
     let confirm_writes = *autonomy == Autonomy::Suggest;
     let collapse_diffs = *autonomy == Autonomy::AutoEdit;
+    let (compact_trigger, _) = session::model_budget(bk.name());
+    let mut consecutive_auto: usize = 0;
     let mut files_changed = Vec::new();
     let mut turn_usage = backend::TokenUsage::default();
 
@@ -28,11 +32,11 @@ pub(crate) fn run_turn(
         ui::print_turn_indicator(turn, tools::MAX_TURNS);
         ui::print_thinking();
 
-        // Compact before sending to avoid context overflow
-        session::compact_messages(&mut conv.messages, 60_000);
+        // Compact before sending using model-aware epoch compaction (stays append-only below threshold)
+        session::compact_messages(&mut conv.messages, compact_trigger);
 
         // Use streaming for API backend — tokens print live
-        let response = match bk.chat_stream(&conv.messages, Some(&tool_defs)) {
+        let response = match bk.chat_stream(&conv.messages, Some(&tool_defs), Some(session_id)) {
             Ok(r) => r,
             Err(e) => {
                 let msg = format!("{e}");
@@ -42,18 +46,18 @@ pub(crate) fn run_turn(
                 {
                     ui::clear_thinking();
                     ui::print_dim("  (context too large — compacting and retrying...)");
-                    session::compact_messages(&mut conv.messages, 20_000);
+                    session::compact_messages(&mut conv.messages, 24_000);
                     ui::print_thinking();
-                    match bk.chat_stream(&conv.messages, Some(&tool_defs)) {
+                    match bk.chat_stream(&conv.messages, Some(&tool_defs), Some(session_id)) {
                         Ok(r) => r,
                         Err(e2) => {
                             let msg2 = format!("{e2}");
                             if msg2.contains("status code 400") || msg2.contains("context_length") {
                                 ui::clear_thinking();
                                 ui::print_dim("  (still too large — aggressive compaction...)");
-                                session::compact_messages(&mut conv.messages, 8_000);
+                                session::compact_messages(&mut conv.messages, 10_000);
                                 ui::print_thinking();
-                                bk.chat_stream(&conv.messages, Some(&tool_defs))?
+                                bk.chat_stream(&conv.messages, Some(&tool_defs), Some(session_id))?
                             } else {
                                 return Err(e2);
                             }
@@ -188,7 +192,15 @@ pub(crate) fn run_turn(
                     .iter()
                     .map(|&(idx, tc, call_id)| {
                         s.spawn(move || {
-                            let result = tools::execute_tool(tc, ws, false, false);
+                            let mut dummy_auto = 0usize;
+                            let result = tools::execute_tool(
+                                tc,
+                                ws,
+                                false,
+                                false,
+                                approval_mode,
+                                &mut dummy_auto,
+                            );
                             let json = serde_json::to_string(&result).unwrap_or_default();
                             (idx, call_id.to_string(), json)
                         })
@@ -208,7 +220,14 @@ pub(crate) fn run_turn(
             // Single read-only call — no need for threads
             let idx = parallel_indices[0];
             if let Some(ref tc) = parsed[idx].2 {
-                let result = tools::execute_tool(tc, workspace, confirm_writes, collapse_diffs);
+                let result = tools::execute_tool(
+                    tc,
+                    workspace,
+                    confirm_writes,
+                    collapse_diffs,
+                    approval_mode,
+                    &mut consecutive_auto,
+                );
                 let result_json = serde_json::to_string(&result)?;
                 result_slots[idx] = Some(serde_json::json!({
                     "role": "tool",
@@ -232,7 +251,14 @@ pub(crate) fn run_turn(
                     _ => {}
                 }
 
-                let result = tools::execute_tool(tc, workspace, confirm_writes, collapse_diffs);
+                let result = tools::execute_tool(
+                    tc,
+                    workspace,
+                    confirm_writes,
+                    collapse_diffs,
+                    approval_mode,
+                    &mut consecutive_auto,
+                );
                 let result_json = serde_json::to_string(&result)?;
                 result_slots[idx] = Some(serde_json::json!({
                     "role": "tool",
@@ -249,8 +275,8 @@ pub(crate) fn run_turn(
             }
         }
 
-        // Context compaction — 60k token budget
-        session::compact_messages(&mut conv.messages, 60_000);
+        // Model-aware epoch compaction
+        session::compact_messages(&mut conv.messages, compact_trigger);
     }
 
     ui::print_dim("  (reached turn limit)");

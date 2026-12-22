@@ -65,6 +65,7 @@ fn main() -> Result<()> {
         "full" | "full-auto" => Autonomy::FullAuto,
         _ => Autonomy::AutoEdit,
     };
+    let mut approval_mode = mako_core::guardrails::ApprovalMode::from_str_lossy(&cli.approval);
 
     let mut lang = cli
         .lang
@@ -76,12 +77,15 @@ fn main() -> Result<()> {
     if cli.prompt.is_some() {
         let bk = resolve_backend(&cli)?;
         let mut conv = Conversation::new(&workspace_str, &autonomy, &[], &lang);
+        let one_shot_sid = session::new_session_id();
         let usage = run_turn(
             &bk,
             &mut conv,
             cli.prompt.as_ref().unwrap(),
             &mut workspace_str,
             &autonomy,
+            approval_mode,
+            &one_shot_sid,
         )?;
         if usage.prompt_tokens > 0 || usage.completion_tokens > 0 {
             ui::print_usage(usage.prompt_tokens, usage.completion_tokens);
@@ -341,14 +345,27 @@ fn main() -> Result<()> {
                 continue;
             }
             "mode" => {
-                let modes = &["suggest", "auto-edit", "full-auto"];
-                if let Some(choice) = ui::select_menu("Autonomy level:", modes) {
+                let modes = &["suggest", "auto-edit"];
+                if let Some(choice) = ui::select_menu("File-edit autonomy:", modes) {
                     autonomy = match choice {
                         0 => Autonomy::Suggest,
-                        1 => Autonomy::AutoEdit,
-                        _ => Autonomy::FullAuto,
+                        _ => Autonomy::AutoEdit,
                     };
                     ui::print_success(&format!("  Mode: {autonomy}"));
+                }
+                continue;
+            }
+            "approval" => {
+                let policies = &[
+                    "ask (Ask Each before non-readonly commands)",
+                    "semi-auto (Guarded + macOS Seatbelt sandbox)",
+                ];
+                if let Some(choice) = ui::select_menu("Command approval mode:", policies) {
+                    approval_mode = match choice {
+                        1 => mako_core::guardrails::ApprovalMode::SemiAuto,
+                        _ => mako_core::guardrails::ApprovalMode::AskEach,
+                    };
+                    ui::print_success(&format!("  Approval: {}", approval_mode.as_str()));
                 }
                 continue;
             }
@@ -479,7 +496,15 @@ fn main() -> Result<()> {
         }
 
         // It's a message — send to the ongoing conversation
-        match run_turn(&bk, &mut conv, input, &mut workspace_str, &autonomy) {
+        match run_turn(
+            &bk,
+            &mut conv,
+            input,
+            &mut workspace_str,
+            &autonomy,
+            approval_mode,
+            &session_id,
+        ) {
             Ok(usage) => {
                 if usage.prompt_tokens > 0 || usage.completion_tokens > 0 {
                     ui::print_usage(usage.prompt_tokens, usage.completion_tokens);

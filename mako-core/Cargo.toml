@@ -1,0 +1,15 @@
+[package]
+name = "mako-core"
+version = "0.1.0"
+edition = "2021"
+description = "Shared agent guardrails, macOS Seatbelt sandbox, epoch compaction, and audit logging for Mako Code IDE and Mako CLI"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", features = ["json"], optional = true }
+tokio = { version = "1", features = ["process", "time"], optional = true }
+
+[features]
+default = []
+async-runtime = ["dep:reqwest", "dep:tokio"]

@@ -45,6 +45,8 @@ export interface AgentComposerProps {
   makoInitializing: Accessor<boolean>;
   agentMode: Accessor<"agent" | "ask" | "plan">;
   setAgentMode: Setter<"agent" | "ask" | "plan">;
+  approvalMode: Accessor<"ask" | "semi-auto">;
+  setApprovalMode: (mode: "ask" | "semi-auto") => void;
   webSearchEnabled: Accessor<boolean>;
   setWebSearchEnabled: Setter<boolean>;
 }
@@ -57,7 +59,7 @@ export const AgentComposer: Component<AgentComposerProps> = (props) => {
     mentionSuggestions, selectMention, pastedImages, removePastedImage,
     contextFiles, setIsUserScrolledUp, scrollToBottom, buildContext, addActiveFileAsContext, autoResize, handleKeyDown, handlePaste,
     voiceState, toggleVoiceInput, handleSend, makoInitializing,
-    agentMode, setAgentMode, webSearchEnabled, setWebSearchEnabled,
+    agentMode, setAgentMode, approvalMode, setApprovalMode, webSearchEnabled, setWebSearchEnabled,
   } = props;
   return (
     <>
@@ -290,16 +292,13 @@ export const AgentComposer: Component<AgentComposerProps> = (props) => {
               opacity: queuedMessages().length > 0 ? "0.6" : "1",
             }}
             placeholder={
-              queuedMessages().length > 0
-                ? `${queuedMessages().length} queued — Shift+Enter to force`
-                : (agentStreaming() || makoInitializing())
-                ? "Type to queue..."
+              (agentStreaming() || makoInitializing())
+                ? "Type to queue another message..."
                 : "Ask Mako... (@ files, / workflows)"
             }
             rows={1}
             value={inputValue()}
             onInput={(e) => {
-              if (queuedMessages().length > 0) return;
               const val = e.currentTarget.value;
               setInputValue(val);
               autoResize(e.currentTarget);
@@ -535,6 +534,55 @@ export const AgentComposer: Component<AgentComposerProps> = (props) => {
                 </div>
               );
             })()}
+            <Show when={agentMode() === "agent"}>
+              <button
+                class="flex items-center gap-1 px-2 rounded-full transition-colors"
+                style={{
+                  height: "22px",
+                  background:
+                    approvalMode() === "semi-auto"
+                      ? "color-mix(in srgb, var(--accent-green) 16%, transparent)"
+                      : "color-mix(in srgb, var(--bg-base) 70%, transparent)",
+                  color:
+                    approvalMode() === "semi-auto"
+                      ? "var(--accent-green)"
+                      : "var(--text-muted)",
+                  border: `1px solid ${
+                    approvalMode() === "semi-auto"
+                      ? "color-mix(in srgb, var(--accent-green) 38%, transparent)"
+                      : "var(--border-default)"
+                  }`,
+                  cursor: "pointer",
+                  "font-size": "10.5px",
+                  "font-weight": approvalMode() === "semi-auto" ? "600" : "500",
+                }}
+                onClick={() =>
+                  setApprovalMode(approvalMode() === "semi-auto" ? "ask" : "semi-auto")
+                }
+                title={
+                  approvalMode() === "semi-auto"
+                    ? "Semi-Auto (Guarded): auto-runs allowlisted workspace commands inside macOS Seatbelt sandbox; always prompts on destructive/network/outside-workspace commands. Click for Ask Each."
+                    : "Ask Each: asks confirmation before every non-readonly command. Click to enable Semi-Auto (Guarded)."
+                }
+              >
+                <svg
+                  width="11"
+                  height="11"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <Show when={approvalMode() === "semi-auto"}>
+                    <polyline points="9 12 11 14 15 10" />
+                  </Show>
+                </svg>
+                <span>{approvalMode() === "semi-auto" ? "Semi-Auto" : "Ask Each"}</span>
+              </button>
+            </Show>
             <Show when={agentMode() !== "agent"}>
               <span
                 style={{

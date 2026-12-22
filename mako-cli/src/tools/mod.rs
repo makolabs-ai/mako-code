@@ -173,6 +173,8 @@ pub fn execute_tool(
     workspace: &str,
     confirm_writes: bool,
     collapse_diffs: bool,
+    approval_mode: mako_core::guardrails::ApprovalMode,
+    consecutive_auto: &mut usize,
 ) -> ToolResult {
     match call {
         ToolCall::ReadFile { path, offset } => exec_read_file(workspace, path, *offset),
@@ -194,7 +196,9 @@ pub fn execute_tool(
         ),
         ToolCall::ListFiles { path } => exec_list_files(workspace, path.as_deref()),
         ToolCall::Search { query, path } => exec_search(workspace, query, path.as_deref()),
-        ToolCall::RunCommand { command } => exec_run_command(workspace, command, confirm_writes),
+        ToolCall::RunCommand { command } => {
+            exec_run_command(workspace, command, approval_mode, consecutive_auto)
+        }
         ToolCall::ChangeDir { path } => {
             // Handled in run_turn — this is a fallback
             ui::print_tool_action("cd", path);

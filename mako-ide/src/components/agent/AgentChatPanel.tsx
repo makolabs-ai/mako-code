@@ -88,7 +88,14 @@ const AgentChatPanel: Component = () => {
     onCleanup(() => clearInterval(t));
   });
 
-  const [pendingCommand, setPendingCommand] = createSignal<{ sessionId: string; command: string; toolCallId: string; prefix?: string } | null>(null);
+  const [pendingCommand, setPendingCommand] = createSignal<{
+    sessionId: string;
+    command: string;
+    toolCallId: string;
+    prefix?: string;
+    reason?: string;
+    hardDenied?: boolean;
+  } | null>(null);
   const [makoInitializing, setMakoInitializing] = createSignal(false);
   const [makoInitProgress, setMakoInitProgress] = createSignal<{ step: number; total: number; message: string; elapsed_secs: number }>({ step: 0, total: 15, message: "", elapsed_secs: 0 });
   const [makoExists, setMakoExists] = createSignal<boolean | null>(null); // null = checking
@@ -99,6 +106,18 @@ const AgentChatPanel: Component = () => {
   const [mentionStart, setMentionStart] = createSignal(0);
   const [pastedImages, setPastedImages] = createSignal<string[]>([]); // base64 data URLs
   const [agentMode, setAgentMode] = createSignal<"agent" | "ask" | "plan">("agent");
+  const initialApproval: "ask" | "semi-auto" =
+    typeof localStorage !== "undefined" && localStorage.getItem("mako-approval-mode") === "semi-auto"
+      ? "semi-auto"
+      : "ask";
+  const [approvalMode, setApprovalModeRaw] = createSignal<"ask" | "semi-auto">(initialApproval);
+  const setApprovalMode = (next: "ask" | "semi-auto") => {
+    setApprovalModeRaw(next);
+    try { localStorage.setItem("mako-approval-mode", next); } catch {}
+  };
+  createEffect(() => {
+    if (!agentStreaming()) setPendingCommand(null);
+  });
   const [taskListExpanded, setTaskListExpanded] = createSignal(true);
   const [slashActive, setSlashActive] = createSignal(false);
   const [slashIndex, setSlashIndex] = createSignal(0);
@@ -190,7 +209,14 @@ const AgentChatPanel: Component = () => {
     // Listen for run_command approval requests from the agent
     const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
     const appWindow = getCurrentWebviewWindow();
-    const unlisten = await appWindow.listen<{ session_id: string; command: string; tool_call_id: string; prefix?: string }>(
+    const unlisten = await appWindow.listen<{
+      session_id: string;
+      command: string;
+      tool_call_id: string;
+      prefix?: string;
+      reason?: string;
+      hard_denied?: boolean;
+    }>(
       "agent_command_approval",
       (event) => {
         setPendingCommand({
@@ -198,6 +224,8 @@ const AgentChatPanel: Component = () => {
           command: event.payload.command,
           toolCallId: event.payload.tool_call_id,
           prefix: event.payload.prefix,
+          reason: event.payload.reason,
+          hardDenied: event.payload.hard_denied,
         });
       }
     );
@@ -407,6 +435,7 @@ const AgentChatPanel: Component = () => {
     const files = contextFiles();
     if (files.length > 0) ctx.files = files;
     ctx.agentMode = agentMode();
+    ctx.approvalMode = approvalMode();
 
     return Object.keys(ctx).length > 0 ? ctx : undefined;
   }
@@ -731,6 +760,8 @@ const AgentChatPanel: Component = () => {
         makoInitializing={makoInitializing}
         agentMode={agentMode}
         setAgentMode={setAgentMode}
+        approvalMode={approvalMode}
+        setApprovalMode={setApprovalMode}
         webSearchEnabled={webSearchEnabled}
         setWebSearchEnabled={setWebSearchEnabled}
       />
