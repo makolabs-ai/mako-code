@@ -135,8 +135,21 @@ fn should_ignore(path: &str) -> bool {
         "/target/",
         "/.DS_Store",
         "/.claude/",
+        "/.mako/",
+        "/.clif/",
         "/dist/",
+        "/build/",
         "/.next/",
+        "/venv/",
+        "/.venv/",
+        "/site-packages/",
+        "/__pycache__/",
+        "/.pytest_cache/",
+        "/.mypy_cache/",
+        "/.ruff_cache/",
+        "/.cache/",
+        "/vendor/",
+        "/.tox/",
     ];
     ignore_patterns.iter().any(|p| path.contains(p))
 }

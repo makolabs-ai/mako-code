@@ -327,7 +327,7 @@ export function onPtyExit(
 }
 
 export function onFileChanged(
-  callback: (data: { path: string; kind: string }) => void
+  callback: (data: { path: string; kind: string; source?: string }) => void
 ): Promise<UnlistenFn> {
   return listen("file-changed", (event) => callback(event.payload as any));
 }

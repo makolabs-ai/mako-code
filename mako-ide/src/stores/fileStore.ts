@@ -22,6 +22,12 @@ function shouldSkipAutoOpen(filePath: string): boolean {
     normalized.includes("/__pycache__/") ||
     normalized.includes("/.git/") ||
     normalized.includes("/node_modules/") ||
+    normalized.includes("/venv/") ||
+    normalized.includes("/.venv/") ||
+    normalized.includes("/site-packages/") ||
+    normalized.includes("/.mako/") ||
+    normalized.includes("/.clif/") ||
+    normalized.includes("/target/") ||
     normalized.endsWith("/.DS_Store")
   ) {
     return true;
@@ -215,24 +221,17 @@ async function openProject(path: string) {
         } catch {
           // File might be temporarily locked
         }
-      } else if (event.kind === "create") {
-        // Auto-open newly created text/image files (skip binary/generated outputs)
-        if (!shouldSkipAutoOpen(event.path)) {
-          try {
-            await openFile(event.path, { silent: true });
-          } catch {
-            // File might not be fully written yet
-          }
-        }
-      } else if (event.kind === "modify") {
-        // Auto-open modified files — use diff mode if tracked in git (skip large/binary files)
+      } else if (event.source === "agent" && (event.kind === "create" || event.kind === "modify")) {
+        // Only auto-open files explicitly edited/created by the agent (`write_file` /
+        // `edit_file`). Background OS watcher events (e.g. `pip install` writing
+        // into `venv/`, build outputs, or scripts) still refresh open tabs and the
+        // file tree, but never hijack the editor with random tabs.
         if (!shouldSkipAutoOpen(event.path)) {
           try {
             const root = projectRoot();
-            if (root) {
+            if (root && event.kind === "modify") {
               try {
                 const content = await readFile(event.path);
-                // Only auto-diff if under the size threshold
                 if (content.length < LARGE_FILE_THRESHOLD) {
                   const relativePath = event.path.startsWith(root)
                     ? event.path.slice(root.length + 1)

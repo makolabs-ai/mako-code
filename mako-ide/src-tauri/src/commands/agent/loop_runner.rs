@@ -725,7 +725,11 @@ pub(super) async fn run_agent_loop(
                 if let Some(path_str) = args.get("path").and_then(|v| v.as_str()) {
                     let full_path = std::path::Path::new(&workspace_dir).join(path_str);
                     let abs_path = full_path.to_string_lossy().to_string();
-                    let _ = app.emit_to(label, "file-changed", json!({ "path": abs_path, "kind": "modify" }));
+                    let _ = app.emit_to(
+                        label,
+                        "file-changed",
+                        json!({ "path": abs_path, "kind": "modify", "source": "agent" }),
+                    );
                 }
             }
 
