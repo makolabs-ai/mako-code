@@ -1,11 +1,34 @@
 import { createSignal, createMemo } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 import type { FileEntry, OpenFile } from "../types/files";
-import { readDir, readFile, readImageDataUrl, writeFile, watchDir, onFileChanged, gitShow } from "../lib/tauri";
+import { readDir, readFile, readImageDataUrl, readPdfBase64, writeFile, watchDir, onFileChanged, gitShow } from "../lib/tauri";
 
 const IMAGE_EXTENSIONS = new Set([
   "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif", "heic", "heif", "tif", "tiff",
 ]);
+
+const BINARY_SKIP_AUTO_OPEN_EXTENSIONS = new Set([
+  "pdf", "pyc", "pyo", "pyd", "so", "dylib", "dll", "exe", "bin",
+  "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar",
+  "db", "sqlite", "sqlite3", "wasm", "o", "a", "class", "jar",
+  "xls", "xlsx", "doc", "docx", "ppt", "pptx",
+  "mp3", "mp4", "mov", "avi", "mkv", "wav", "flac",
+  "ttf", "otf", "woff", "woff2",
+]);
+
+function shouldSkipAutoOpen(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, "/");
+  if (
+    normalized.includes("/__pycache__/") ||
+    normalized.includes("/.git/") ||
+    normalized.includes("/node_modules/") ||
+    normalized.endsWith("/.DS_Store")
+  ) {
+    return true;
+  }
+  const ext = (getFileExtension(getFileName(filePath)) || "").toLowerCase();
+  return BINARY_SKIP_AUTO_OPEN_EXTENSIONS.has(ext);
+}
 import { getLanguageFromExtension, getFileName, getFileExtension } from "../lib/utils";
 import { showToast } from "./toastStore";
 import { clearAgentState } from "./agentStore";
@@ -176,7 +199,9 @@ async function openProject(path: string) {
             } catch {
               // File no longer tracked — close diff, open as regular
               closeFile(event.path + "::diff");
-              await openFile(event.path);
+              if (!shouldSkipAutoOpen(event.path)) {
+                await openFile(event.path, { silent: true });
+              }
               return;
             }
           }
@@ -190,37 +215,41 @@ async function openProject(path: string) {
           // File might be temporarily locked
         }
       } else if (event.kind === "create") {
-        // Auto-open newly created files
-        try {
-          await openFile(event.path);
-        } catch {
-          // File might not be fully written yet
+        // Auto-open newly created text/image files (skip binary/generated outputs)
+        if (!shouldSkipAutoOpen(event.path)) {
+          try {
+            await openFile(event.path, { silent: true });
+          } catch {
+            // File might not be fully written yet
+          }
         }
       } else if (event.kind === "modify") {
-        // Auto-open modified files — use diff mode if tracked in git (skip large files)
-        try {
-          const root = projectRoot();
-          if (root) {
-            try {
-              const content = await readFile(event.path);
-              // Only auto-diff if under the size threshold
-              if (content.length < LARGE_FILE_THRESHOLD) {
-                const relativePath = event.path.startsWith(root)
-                  ? event.path.slice(root.length + 1)
-                  : event.path;
-                const original = await gitShow(root, relativePath);
-                if (original !== undefined && original !== null) {
-                  await openDiff(event.path, root);
-                  return;
+        // Auto-open modified files — use diff mode if tracked in git (skip large/binary files)
+        if (!shouldSkipAutoOpen(event.path)) {
+          try {
+            const root = projectRoot();
+            if (root) {
+              try {
+                const content = await readFile(event.path);
+                // Only auto-diff if under the size threshold
+                if (content.length < LARGE_FILE_THRESHOLD) {
+                  const relativePath = event.path.startsWith(root)
+                    ? event.path.slice(root.length + 1)
+                    : event.path;
+                  const original = await gitShow(root, relativePath);
+                  if (original !== undefined && original !== null) {
+                    await openDiff(event.path, root);
+                    return;
+                  }
                 }
+              } catch {
+                // Not tracked, fall through to regular open
               }
-            } catch {
-              // Not tracked, fall through to regular open
             }
+            await openFile(event.path, { silent: true });
+          } catch {
+            // File might not be readable yet
           }
-          await openFile(event.path);
-        } catch {
-          // File might not be readable yet
         }
       }
     }
@@ -277,7 +306,7 @@ function openBrowser() {
   setActiveFilePath(path);
 }
 
-async function openFile(path: string) {
+async function openFile(path: string, opts?: { silent?: boolean }) {
   // If already open, just switch to it
   const existing = openFiles.find((f) => f.path === path);
   if (existing) {
@@ -291,6 +320,25 @@ async function openFile(path: string) {
   try {
     const name = getFileName(path);
     const ext = (getFileExtension(name) || "").toLowerCase();
+
+    if (ext === "pdf") {
+      const payload = await readPdfBase64(path);
+      setOpenFiles(
+        produce((files) => {
+          files.push({
+            path,
+            name,
+            content: payload.base64,
+            language: "pdf",
+            isDirty: false,
+            isPdf: true,
+            pdfMeta: { bytes: payload.bytes },
+          });
+        })
+      );
+      setActiveFilePath(path);
+      return;
+    }
 
     if (IMAGE_EXTENSIONS.has(ext)) {
       const payload = await readImageDataUrl(path);
@@ -322,7 +370,9 @@ async function openFile(path: string) {
     setActiveFilePath(path);
   } catch (e) {
     console.error("Failed to open file:", e);
-    showToast(`Failed to open file: ${e instanceof Error ? e.message : String(e)}`, "error");
+    if (!opts?.silent) {
+      showToast(`Failed to open file: ${e instanceof Error ? e.message : String(e)}`, "error");
+    }
   }
 }
 

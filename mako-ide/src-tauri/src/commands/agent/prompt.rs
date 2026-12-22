@@ -16,7 +16,7 @@ pub(super) fn build_system_prompt(workspace_dir: &str) -> String {
          - Prefer list_files, find_file, and search for exploration before using run_command.\n\
          - NEVER run unbounded `find /` or `find ~` commands (they crawl ~/Library and iCloud and hang). If the user explicitly asks to locate a folder or file outside the workspace on macOS, use Spotlight (`mdfind -onlyin ~ 'kMDItemFSName == \"*keyword*\"c' | head -30`), which returns in <0.1s.\n\
          - When you know the name of a function, class, struct, interface, type, enum, or constant, call find_symbol instead of search — it returns ranked file:line definitions from the local index in one hop.\n\
-         - For multi-step or ambiguous tasks, call todo_write to plan the work up front and todo_read to recheck progress; skip it for one-shot edits.\n\
+         - For tasks with 3+ distinct steps, call todo_write in parallel with the first tool call (never burn a standalone turn just to write a list), mark each step completed as you go, and mark every item completed before your final reply; skip todo_write for 1-2 step tasks and avoid redundant todo_read calls.\n\
          - Use edit_file for small targeted changes and write_file only for new files or full rewrites.\n\
          - After meaningful code changes, run verification commands when feasible.\n\
          - If a tool returns an error, fix the arguments or approach and retry deliberately.\n\
@@ -279,7 +279,7 @@ pub(super) fn build_workspace_snapshot(workspace_dir: &str) -> String {
 
 use serde_json::json;
 use super::state::{track_file_read, truncate_utf8_head};
-use super::tools_util::resolve_path;
+use super::tools_util::{cap_or_spill_tool_result, resolve_path};
 
 pub(super) async fn build_initial_conversation(
     session_id: &str,
@@ -370,10 +370,13 @@ pub(super) async fn build_initial_conversation(
             let Some(tcid) = msg.tool_call_id.as_deref().filter(|s| !s.is_empty()) else {
                 continue;
             };
+            // Always cap oversized tool results on replay so uncapped frontend/legacy
+            // tool outputs never re-inflate the context window across user turns.
+            let capped_content = cap_or_spill_tool_result(workspace_dir, tcid, &msg.content);
             let mut entry = json!({
                 "role": "tool",
                 "tool_call_id": tcid,
-                "content": msg.content.clone(),
+                "content": capped_content,
             });
             if let Some(name) = msg.name.as_deref().filter(|s| !s.is_empty()) {
                 if let Some(obj) = entry.as_object_mut() {

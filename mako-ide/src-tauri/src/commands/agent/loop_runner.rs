@@ -97,10 +97,14 @@ pub(super) async fn run_agent_loop(
             )
             .await;
             let after = estimate_conversation_tokens(&conversation);
+            let keep_start = leading_system_count(&conversation);
+            let compacted_messages: Vec<serde_json::Value> =
+                conversation[keep_start..].to_vec();
             last_prompt_tokens = 0;
             est_at_last_prompt = 0;
             // Emit a structured event the frontend can render as its own UI
-            // card instead of appending raw text into the assistant bubble.
+            // card AND persist `compacted_messages` so follow-up user turns
+            // replay from the exact post-compaction epoch (preserving KV cache).
             let _ = app.emit_to(
                 label,
                 "agent_context_compacted",
@@ -109,6 +113,7 @@ pub(super) async fn run_agent_loop(
                     "tokens_before": before,
                     "tokens_after": after,
                     "threshold": compact_trigger_tokens,
+                    "compacted_messages": compacted_messages,
                 }),
             );
         }
@@ -152,6 +157,7 @@ pub(super) async fn run_agent_loop(
                 // mutating the middle of the message array destroys KV prefix
                 // caching and fights Mako Code's own epoch-reset compaction.
                 obj.insert("include_reasoning".to_string(), json!(true));
+                obj.insert("usage".to_string(), json!({ "include": true }));
             }
         }
 
@@ -193,6 +199,9 @@ pub(super) async fn run_agent_loop(
                 )
                 .await;
                 let after = estimate_conversation_tokens(&conversation);
+                let keep_start = leading_system_count(&conversation);
+                let compacted_messages: Vec<serde_json::Value> =
+                    conversation[keep_start..].to_vec();
                 last_prompt_tokens = 0;
                 est_at_last_prompt = 0;
                 let _ = app.emit_to(
@@ -203,6 +212,7 @@ pub(super) async fn run_agent_loop(
                         "tokens_before": before,
                         "tokens_after": after,
                         "threshold": compact_trigger_tokens,
+                        "compacted_messages": compacted_messages,
                     }),
                 );
                 continue;
@@ -223,6 +233,8 @@ pub(super) async fn run_agent_loop(
         let mut finish_reason = String::new();
         let mut turn_prompt_tokens: u64 = 0;
         let mut turn_completion_tokens: u64 = 0;
+        let mut turn_cached_tokens: u64 = 0;
+        let mut turn_cost_usd: Option<f64> = None;
 
         while let Some(chunk_result) = stream.next().await {
             // Check cancellation between chunks
@@ -249,13 +261,23 @@ pub(super) async fn run_agent_loop(
                         }
 
                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(data) {
-                            // Extract usage from final chunk
+                            // Extract usage from final chunk (including real USD cost & cached tokens)
                             if let Some(usage) = parsed.get("usage") {
                                 if let Some(pt) = usage.get("prompt_tokens").and_then(|v| v.as_u64()) {
                                     turn_prompt_tokens = pt;
                                 }
                                 if let Some(ct) = usage.get("completion_tokens").and_then(|v| v.as_u64()) {
                                     turn_completion_tokens = ct;
+                                }
+                                if let Some(cached) = usage
+                                    .pointer("/prompt_tokens_details/cached_tokens")
+                                    .or_else(|| usage.get("cached_tokens"))
+                                    .and_then(|v| v.as_u64())
+                                {
+                                    turn_cached_tokens = cached;
+                                }
+                                if let Some(c) = usage.get("cost").and_then(|v| v.as_f64()) {
+                                    turn_cost_usd = Some(c);
                                 }
                             }
 
@@ -348,6 +370,8 @@ pub(super) async fn run_agent_loop(
             let _ = app.emit_to(label, "agent_usage", json!({
                 "prompt_tokens": turn_prompt_tokens,
                 "completion_tokens": turn_completion_tokens,
+                "cached_tokens": turn_cached_tokens,
+                "cost_usd": turn_cost_usd,
                 "estimated_context": estimated_ctx,
             }));
         }

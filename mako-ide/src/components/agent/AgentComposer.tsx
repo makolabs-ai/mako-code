@@ -582,16 +582,40 @@ export const AgentComposer: Component<AgentComposerProps> = (props) => {
             <span
               title={(() => {
                 const t = agentTokens();
-                return `Prompt: ${t.prompt.toLocaleString()} · Completion: ${t.completion.toLocaleString()} · Context: ${t.context.toLocaleString()}`;
+                const cachedStr = (t.cached ?? 0) > 0 ? ` · Cached: ${(t.cached ?? 0).toLocaleString()}` : "";
+                const sourceStr = (t.cost ?? 0) > 0 ? " (provider billed)" : " (estimated)";
+                return `Prompt: ${t.prompt.toLocaleString()}${cachedStr} · Completion: ${t.completion.toLocaleString()} · Context: ${t.context.toLocaleString()}${sourceStr}`;
               })()}
               style={{ "font-family": "var(--font-mono, monospace)", opacity: 0.75, "font-size": "11px" }}
             >
               {(() => {
                 const t = agentTokens();
                 const total = t.prompt + t.completion;
-                const cost = (t.prompt * 3 + t.completion * 15) / 1_000_000;
                 const totalStr = total >= 1000 ? `${(total / 1000).toFixed(1)}k` : `${total}`;
-                return `${totalStr} · $${cost.toFixed(2)}`;
+                const s = settings();
+                if (s.aiProvider === "ollama") {
+                  return `${totalStr} · $0.00`;
+                }
+                let cost = t.cost ?? 0;
+                if (cost <= 0 && total > 0) {
+                  // Fallback model-family estimate when provider didn't report usage.cost
+                  const m = (s.aiModel || "").toLowerCase();
+                  let inRate = 1.0;
+                  let outRate = 3.0;
+                  if (m.includes(":free")) { inRate = 0; outRate = 0; }
+                  else if (m.includes("mako")) { inRate = 0.25; outRate = 1.0; }
+                  else if (m.includes("deepseek") || m.includes("glm") || m.includes("qwen") || m.includes("minimax")) { inRate = 0.25; outRate = 0.75; }
+                  else if (m.includes("haiku") || m.includes("mini") || m.includes("flash")) { inRate = 0.30; outRate = 1.25; }
+                  else if (m.includes("opus")) { inRate = 15.0; outRate = 75.0; }
+                  else if (m.includes("claude")) { inRate = 3.0; outRate = 15.0; }
+                  else if (m.includes("gemini")) { inRate = 0.50; outRate = 3.0; }
+                  else if (m.includes("gpt-")) { inRate = 2.0; outRate = 8.0; }
+                  const uncachedPrompt = Math.max(0, t.prompt - (t.cached ?? 0));
+                  const cachedPrompt = t.cached ?? 0;
+                  cost = (uncachedPrompt * inRate + cachedPrompt * inRate * 0.2 + t.completion * outRate) / 1_000_000;
+                }
+                const costStr = cost > 0 && cost < 0.01 ? `$${cost.toFixed(4)}` : `$${cost.toFixed(2)}`;
+                return `${totalStr} · ${costStr}`;
               })()}
             </span>
           </div>

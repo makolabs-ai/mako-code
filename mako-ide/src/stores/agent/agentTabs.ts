@@ -1,7 +1,8 @@
 import { produce } from "solid-js/store";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentMessage } from "../../types/agent";
-import { loadAgentHistory } from "../../lib/tauri";
+import { loadAgentHistory, loadAgentArchivePage } from "../../lib/tauri";
+import { projectRoot } from "../fileStore";
 import {
   agentMessages, setAgentMessages,
   agentSessionId, setAgentSessionId,
@@ -10,7 +11,9 @@ import {
   setAgentStatus, setAgentThinking, setAgentTurnStartedAt,
   agentTabs, setAgentTabs,
   activeAgentTab, setActiveAgentTab,
-  setQueuedMessages, scheduleSave, clearSaveDebounce,
+  setQueuedMessages, archivedCount, setArchivedCount,
+  archiveLoadedOffset, setArchiveLoadedOffset,
+  scheduleSave, clearSaveDebounce,
   nextTabCounter, setTabCounter, resetTabCounter,
 } from "./agentState";
 
@@ -26,13 +29,40 @@ async function restoreAgentHistory(workspaceDir: string) {
       setAgentMessages(data.messages);
     }
     if (data.tokens) {
-      setAgentTokens(data.tokens);
+      setAgentTokens({
+        prompt: data.tokens.prompt ?? 0,
+        completion: data.tokens.completion ?? 0,
+        context: data.tokens.context ?? 0,
+        cached: data.tokens.cached ?? 0,
+        cost: data.tokens.cost ?? 0,
+      });
+    }
+    if (typeof data.archivedCount === "number") {
+      setArchivedCount(data.archivedCount);
+      setArchiveLoadedOffset(0);
     }
     if (data.activeTab) {
       setActiveAgentTab(data.activeTab);
     }
   } catch {
     // ignore restore errors
+  }
+}
+
+async function loadOlderArchivedMessages(limit = 60): Promise<number> {
+  const root = projectRoot();
+  if (!root || archivedCount() <= archiveLoadedOffset()) return 0;
+  try {
+    const page = await loadAgentArchivePage(root, activeAgentTab(), archiveLoadedOffset(), limit);
+    const loaded = (page.messages as AgentMessage[]) || [];
+    if (loaded.length > 0) {
+      setAgentMessages([...loaded, ...agentMessages]);
+      setArchiveLoadedOffset(archiveLoadedOffset() + loaded.length);
+      setArchivedCount(page.total);
+    }
+    return loaded.length;
+  } catch {
+    return 0;
   }
 }
 
@@ -51,13 +81,14 @@ function saveCurrentTab() {
     // Update existing tab
     setAgentTabs(idx, "messages", msgs);
     setAgentTabs(idx, "tokens", { ...tokens });
+    setAgentTabs(idx, "archivedCount", archivedCount());
   } else if (msgs.length > 0) {
     // Only create a new tab entry if there are messages worth saving
     const firstUserMsg = msgs.find((m) => m.role === "user");
     const label = firstUserMsg
       ? firstUserMsg.content.slice(0, 24) + (firstUserMsg.content.length > 24 ? "..." : "")
       : `Chat ${agentTabs.length + 1}`;
-    setAgentTabs(produce((tabs) => tabs.push({ id: currentId, label, messages: msgs, tokens: { ...tokens } })));
+    setAgentTabs(produce((tabs) => tabs.push({ id: currentId, label, messages: msgs, tokens: { ...tokens }, archivedCount: archivedCount() })));
   }
 }
 
@@ -70,6 +101,8 @@ function switchAgentTab(tabId: string) {
     setActiveAgentTab(tabId);
     setAgentMessages(tab.messages);
     setAgentTokens(tab.tokens);
+    setArchivedCount(tab.archivedCount ?? 0);
+    setArchiveLoadedOffset(0);
     setAgentError(null);
   }
   scheduleSave();
@@ -132,7 +165,9 @@ function _resetToNewSession() {
   setAgentMessages([]);
   setAgentError(null);
   setAgentSessionId(null);
-  setAgentTokens({ prompt: 0, completion: 0, context: 0 });
+  setAgentTokens({ prompt: 0, completion: 0, context: 0, cached: 0, cost: 0 });
+  setArchivedCount(0);
+  setArchiveLoadedOffset(0);
 }
 
 function startNewSession() {
@@ -201,7 +236,9 @@ function clearAgentState() {
   setAgentError(null);
   setAgentSessionId(null);
   setAgentStreaming(false);
-  setAgentTokens({ prompt: 0, completion: 0, context: 0 });
+  setAgentTokens({ prompt: 0, completion: 0, context: 0, cached: 0, cost: 0 });
+  setArchivedCount(0);
+  setArchiveLoadedOffset(0);
   setAgentStatus("");
   setAgentThinking("");
   setAgentTurnStartedAt(0);
@@ -211,7 +248,7 @@ function clearAgentState() {
 }
 
 export {
-  restoreAgentHistory, clearAgentMessages, saveCurrentTab,
+  restoreAgentHistory, loadOlderArchivedMessages, clearAgentMessages, saveCurrentTab,
   switchAgentTab, removeAgentTab, startNewSession,
   ensurePrChat, clearAgentState,
 };

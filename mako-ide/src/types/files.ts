@@ -17,5 +17,7 @@ export interface OpenFile {
   isDiff?: boolean;
   isImage?: boolean;
   imageMeta?: { bytes: number; mime: string };
+  isPdf?: boolean;
+  pdfMeta?: { bytes: number };
   originalContent?: string;
 }

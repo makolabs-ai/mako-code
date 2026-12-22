@@ -16,12 +16,13 @@ import {
   agentTabs, setAgentTabs,
   activeAgentTab, setActiveAgentTab,
   queuedMessages, setQueuedMessages,
+  archivedCount, archiveLoadedOffset,
   pendingAgentDispatch, setPendingAgentDispatch,
   dispatchToAgent, scheduleSave, genId,
 } from "./agent/agentState";
 import { initAgentListeners as _initAgentListeners } from "./agent/agentListeners";
 import {
-  restoreAgentHistory, clearAgentMessages, saveCurrentTab,
+  restoreAgentHistory, loadOlderArchivedMessages, clearAgentMessages, saveCurrentTab,
   switchAgentTab, removeAgentTab, startNewSession,
   ensurePrChat, clearAgentState,
 } from "./agent/agentTabs";
@@ -229,6 +230,9 @@ export {
   switchAgentTab,
   removeAgentTab,
   restoreAgentHistory,
+  loadOlderArchivedMessages,
+  archivedCount,
+  archiveLoadedOffset,
   clearAgentState,
   queuedMessages,
   setQueuedMessages,

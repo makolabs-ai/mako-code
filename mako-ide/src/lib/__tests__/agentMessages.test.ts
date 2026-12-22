@@ -174,4 +174,44 @@ describe("buildBackendMessages", () => {
     const out = buildBackendMessages([um("hi"), tr("ghost", "stray result")]);
     expect(out.some((m) => m.role === "tool")).toBe(false);
   });
+
+  it("replays from the latest compaction snapshot and appends only newer messages", () => {
+    const compactedCard: AgentMessage = {
+      id: "sys-compact-1",
+      role: "system",
+      content: "",
+      systemKind: "compaction",
+      systemData: {
+        reason: "auto",
+        tokens_before: 120000,
+        tokens_after: 18500,
+        threshold: 100000,
+        compacted_messages: [
+          { role: "user", content: "<context_summary>Summary of turns 1..20</context_summary>" },
+          { role: "assistant", content: "Understood. Continuing from the compacted context summary." },
+          { role: "user", content: "recent tail question" },
+          { role: "assistant", content: "recent tail answer" },
+        ],
+      },
+      timestamp: 100,
+      status: "done",
+    };
+
+    const out = buildBackendMessages([
+      um("ancient turn 1"),
+      am("ancient reply 1"),
+      um("recent tail question"),
+      am("recent tail answer"),
+      compactedCard,
+      um("brand new follow-up"),
+    ]);
+
+    expect(out.map((m) => m.content)).toEqual([
+      "<context_summary>Summary of turns 1..20</context_summary>",
+      "Understood. Continuing from the compacted context summary.",
+      "recent tail question",
+      "recent tail answer",
+      "brand new follow-up",
+    ]);
+  });
 });

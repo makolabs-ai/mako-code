@@ -329,6 +329,61 @@ pub async fn read_image_data_url(path: String) -> Result<ImageDataPayload, Strin
     .map_err(|e| format!("Image load task failed: {}", e))?
 }
 
+#[derive(serde::Serialize)]
+pub struct PdfDataPayload {
+    pub base64: String,
+    pub bytes: usize,
+}
+
+#[tauri::command]
+pub async fn read_pdf_base64(path: String) -> Result<PdfDataPayload, String> {
+    tokio::task::spawn_blocking(move || {
+        const MAX_PDF_BYTES: u64 = 50 * 1024 * 1024;
+        let p = Path::new(&path);
+        let meta = fs::metadata(p).map_err(|e| format!("Failed to stat PDF: {}", e))?;
+        if meta.len() > MAX_PDF_BYTES {
+            return Err(format!(
+                "PDF is too large to preview in-editor ({:.1} MB, max 50 MB)",
+                meta.len() as f64 / 1_048_576.0
+            ));
+        }
+        let raw = fs::read(p).map_err(|e| format!("Failed to read PDF: {}", e))?;
+        let bytes = raw.len();
+        Ok(PdfDataPayload {
+            base64: base64_encode(&raw),
+            bytes,
+        })
+    })
+    .await
+    .map_err(|e| format!("PDF load task failed: {}", e))?
+}
+
+#[tauri::command]
+pub fn open_in_default_app(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {}", e))?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &path])
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {}", e))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open file: {}", e))?;
+    }
+    Ok(())
+}
+
 /// Returns true when WebKit SpeechRecognition / getUserMedia can safely run
 /// without macOS TCC aborting the process with SIGABRT.
 /// On macOS, TCC checks the Info.plist of the responsible app bundle; bare

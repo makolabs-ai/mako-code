@@ -29,6 +29,19 @@ export async function readImageDataUrl(path: string): Promise<ImageDataPayload> 
   return invoke("read_image_data_url", { path });
 }
 
+export interface PdfDataPayload {
+  base64: string;
+  bytes: number;
+}
+
+export async function readPdfBase64(path: string): Promise<PdfDataPayload> {
+  return invoke("read_pdf_base64", { path });
+}
+
+export async function openInDefaultApp(path: string): Promise<void> {
+  return invoke("open_in_default_app", { path });
+}
+
 export async function canUseWebviewSpeech(): Promise<boolean> {
   return invoke("can_use_webview_speech");
 }
@@ -398,6 +411,29 @@ export async function saveAgentHistory(workspaceDir: string, data: unknown): Pro
 
 export async function loadAgentHistory(workspaceDir: string): Promise<unknown> {
   return invoke("load_agent_history", { workspaceDir });
+}
+
+export interface ArchivePage {
+  messages: unknown[];
+  remaining: number;
+  total: number;
+}
+
+export async function appendAgentArchive(
+  workspaceDir: string,
+  tabId: string,
+  messages: unknown[]
+): Promise<number> {
+  return invoke("append_agent_archive", { workspaceDir, tabId, messages });
+}
+
+export async function loadAgentArchivePage(
+  workspaceDir: string,
+  tabId: string,
+  offsetFromEnd: number,
+  limit: number
+): Promise<ArchivePage> {
+  return invoke("load_agent_archive_page", { workspaceDir, tabId, offsetFromEnd, limit });
 }
 
 // Agent event listeners

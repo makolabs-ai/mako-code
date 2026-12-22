@@ -264,6 +264,12 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
       } catch {
         if (result.trim().startsWith("Error:")) isErr = true;
       }
+      // Keep UI RAM bounded (full outputs are spilled to `.clif/tool-output/` and Debug tab)
+      const MAX_RAM_TOOL_CHARS = 8_192;
+      const ramResult =
+        result.length > MAX_RAM_TOOL_CHARS
+          ? `${result.slice(0, 5_000)}\n\n[... ${result.length - 8_000} chars trimmed in UI RAM; open Debug tab or .clif/tool-output/ for full output ...]\n\n${result.slice(result.length - 3_000)}`
+          : result;
       setAgentMessages(
         produce((msgs) => {
           // Find the tool_call message and update it
@@ -273,7 +279,7 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
               if (msgs[i].toolCalls?.[0]) {
                 const tc = msgs[i].toolCalls![0];
                 tc.status = isErr ? "error" : "done";
-                tc.result = result;
+                tc.result = ramResult;
                 if (tc.startedAt) tc.durationMs = Date.now() - tc.startedAt;
               }
               break;
@@ -283,7 +289,7 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
           msgs.push({
             id: genId(),
             role: "tool_result",
-            content: result,
+            content: ramResult,
             timestamp: Date.now(),
             toolCallId: tool_call_id,
             status: isErr ? "error" : "done",
@@ -388,12 +394,20 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
   );
 
   unlisteners.push(
-    await appWindow.listen<{ prompt_tokens: number; completion_tokens: number; estimated_context: number }>("agent_usage", (event) => {
-      const { prompt_tokens, completion_tokens, estimated_context } = event.payload;
+    await appWindow.listen<{
+      prompt_tokens: number;
+      completion_tokens: number;
+      cached_tokens?: number;
+      cost_usd?: number | null;
+      estimated_context: number;
+    }>("agent_usage", (event) => {
+      const { prompt_tokens, completion_tokens, cached_tokens, cost_usd, estimated_context } = event.payload;
       setAgentTokens((prev) => ({
         prompt: prev.prompt + prompt_tokens,
         completion: prev.completion + completion_tokens,
         context: estimated_context,
+        cached: (prev.cached ?? 0) + (cached_tokens ?? 0),
+        cost: (prev.cost ?? 0) + (typeof cost_usd === "number" && Number.isFinite(cost_usd) ? cost_usd : 0),
       }));
     })
   );
@@ -404,15 +418,16 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
     })
   );
 
-  // Context-compaction events emit a structured system message so ChatMessage
-  // can render a proper explanation card instead of raw markdown text inside
-  // the assistant bubble.
+  // Context-compaction events emit a structured system message AND persist the
+  // exact post-compaction wire snapshot (`compacted_messages`) so subsequent
+  // user turns replay from the compacted epoch and preserve KV prefix caching.
   unlisteners.push(
     await appWindow.listen<{
       reason: "auto" | "overflow";
       tokens_before: number;
       tokens_after: number;
       threshold: number;
+      compacted_messages?: Array<Record<string, unknown>>;
     }>("agent_context_compacted", (event) => {
       const payload = event.payload;
       setAgentMessages(
@@ -427,12 +442,14 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
               tokens_before: payload.tokens_before,
               tokens_after: payload.tokens_after,
               threshold: payload.threshold,
+              compacted_messages: payload.compacted_messages,
             },
             timestamp: Date.now(),
             status: "done",
           });
         })
       );
+      scheduleSave();
     })
   );
 }

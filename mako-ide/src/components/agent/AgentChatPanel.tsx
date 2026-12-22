@@ -14,6 +14,9 @@ import {
   startNewSession,
   initAgentListeners,
   restoreAgentHistory,
+  loadOlderArchivedMessages,
+  archivedCount,
+  archiveLoadedOffset,
   queuedMessages,
   setQueuedMessages,
   pendingAgentDispatch,
@@ -252,6 +255,10 @@ const AgentChatPanel: Component = () => {
     for (const m of list) {
       if (m.role === "tool_result") continue;
       if (m.role === "tool_call") {
+        // Silence todo_write / todo_read from the main chat stream — the pinned
+        // Tasks widget renders them (and full payloads stay in the Debug tab).
+        const tName = m.toolName || m.toolCalls?.[0]?.name || "";
+        if (tName === "todo_write" || tName === "todo_read") continue;
         currentTools.push(m);
       } else {
         flushTools();
@@ -264,117 +271,69 @@ const AgentChatPanel: Component = () => {
 
   const [expandedGroups, setExpandedGroups] = createSignal<Record<string, boolean>>({});
 
-  // Number of older messages not currently visible
+  // Number of older messages not currently visible (in RAM + archived on disk)
   const hiddenCount = createMemo(() => {
-    const total = agentMessages.length;
-    const visible = visibleCount();
-    return Math.max(0, total - visible);
+    const inRamHidden = Math.max(0, agentMessages.length - visibleCount());
+    const onDiskHidden = Math.max(0, archivedCount() - archiveLoadedOffset());
+    return inRamHidden + onDiskHidden;
   });
 
-  // Pick the most recent tool_result that produced a todo list AND remember
-  // which message produced it. The msg id lets us auto-clear per-item and
-  // panel-wide dismissals when the agent writes a fresh list later.
+  // Pick the most recent tool_result that produced a todo list. If all items
+  // are already completed/cancelled AND the user has moved on to a newer prompt,
+  // auto-hide the stale list so it doesn't linger forever above the composer.
   const sessionTodoSource = createMemo<{ todos: SessionTodo[]; msgId: string | null }>(
     () => {
+      let sawNewerUserMessage = false;
       for (let i = agentMessages.length - 1; i >= 0; i--) {
         const msg = agentMessages[i];
+        if (msg.role === "user") {
+          sawNewerUserMessage = true;
+          continue;
+        }
         if (msg.role !== "tool_result") continue;
         const todos = extractTodosFromToolResult(msg.content);
-        if (todos) return { todos, msgId: msg.id };
+        if (todos) {
+          const allFinished =
+            todos.length > 0 &&
+            todos.every((t) => t.status === "completed" || t.status === "cancelled");
+          if (allFinished && sawNewerUserMessage) {
+            return { todos: [], msgId: null };
+          }
+          return { todos, msgId: msg.id };
+        }
       }
       return { todos: [], msgId: null };
     },
   );
 
   const [taskSourceMsgId, setTaskSourceMsgId] = createSignal<string | null>(null);
-  const [dismissedTodoIds, setDismissedTodoIds] = createSignal<Set<string>>(new Set());
   const [taskListDismissed, setTaskListDismissed] = createSignal(false);
 
-  // When the agent writes a new todo list, reset local dismissals so fresh
-  // tasks show up rather than being silently filtered.
+  // When the agent writes a fresh todo list, show it; auto-collapse to a compact
+  // 1-line summary once every task is finished so it stays out of the way.
   createEffect(() => {
-    const src = sessionTodoSource().msgId;
-    if (src && src !== taskSourceMsgId()) {
-      setTaskSourceMsgId(src);
-      setDismissedTodoIds(new Set<string>());
+    const src = sessionTodoSource();
+    if (src.msgId && src.msgId !== taskSourceMsgId()) {
+      setTaskSourceMsgId(src.msgId);
       setTaskListDismissed(false);
-      setTaskListExpanded(true);
+      const allDone =
+        src.todos.length > 0 &&
+        src.todos.every((t) => t.status === "completed" || t.status === "cancelled");
+      setTaskListExpanded(!allDone);
     }
   });
 
-  const sessionTodos = createMemo<SessionTodo[]>(() => {
-    const dismissed = dismissedTodoIds();
-    return sessionTodoSource().todos.filter((t) => !dismissed.has(t.id));
-  });
+  const sessionTodos = createMemo<SessionTodo[]>(() => sessionTodoSource().todos);
 
-  function dismissTodo(id: string) {
-    setDismissedTodoIds((prev) => {
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
-  }
-
-  function dismissTaskList() {
+  // Clear task list WITHOUT mutating earlier `tool_result` history in place
+  // (preserves upstream KV prefix caching across turns).
+  async function clearTaskList() {
     setTaskListDismissed(true);
-  }
-
-  function undismissAll() {
-    setDismissedTodoIds(new Set<string>());
-    setTaskListDismissed(false);
-  }
-
-  /**
-   * DISCARD — nuke the task list from the agent's context, not just the UI.
-   *
-   * Mutates the most recent tool_result message to report an empty todo list
-   * so subsequent LLM turns see nothing (the provider re-sends the entire
-   * conversation each turn; rewriting history is how we actually change what
-   * the model remembers). Also clears the server-side SESSION_TODOS map so
-   * `todo_read` returns empty too, and inserts a system message explaining
-   * what happened.
-   *
-   * This is irreversible from the UI (no "restore"); that's the whole point
-   * vs. plain Dismiss.
-   */
-  async function discardTaskList() {
-    const src = sessionTodoSource();
-    if (!src.msgId) return;
-
-    // 1) Rewrite the tool_result so the agent's own history loop no longer
-    //    contains the todo data.
-    setAgentMessages(
-      produce((msgs) => {
-        const idx = msgs.findIndex((m) => m.id === src.msgId);
-        if (idx >= 0) {
-          msgs[idx].content = JSON.stringify({
-            ok: true,
-            result: { todos: [] },
-            note: "User discarded the task list.",
-          });
-        }
-        msgs.push({
-          id: `sys-discard-${Date.now()}`,
-          role: "system",
-          content:
-            "Task list discarded by user. The agent will see an empty list going forward.",
-          timestamp: Date.now(),
-          status: "done",
-        });
-      }),
-    );
-
-    // 2) Clear server-side todos so `todo_read` returns nothing.
     try {
       await invoke("agent_clear_todos", { sessionId: agentSessionId() });
     } catch {
-      // Non-fatal; the mutation above is what really matters for the model.
+      // Non-fatal
     }
-
-    // 3) Reset local UI state.
-    setDismissedTodoIds(new Set<string>());
-    setTaskListDismissed(false);
-    setTaskSourceMsgId(null);
   }
 
   const todoCounts = createMemo(() => {
@@ -388,13 +347,16 @@ const AgentChatPanel: Component = () => {
     };
   });
 
-  const hasDismissedItems = createMemo(() => {
-    return sessionTodoSource().todos.some((t) => dismissedTodoIds().has(t.id));
-  });
-
-  // Load older messages in batches
-  function loadMoreMessages() {
-    setVisibleCount(prev => prev + BATCH_SIZE);
+  // Load older messages in batches (from RAM first, then paged from disk archive)
+  async function loadMoreMessages() {
+    if (visibleCount() < agentMessages.length) {
+      setVisibleCount((prev) => prev + BATCH_SIZE);
+    } else if (archivedCount() > archiveLoadedOffset()) {
+      const loaded = await loadOlderArchivedMessages(60);
+      if (loaded > 0) {
+        setVisibleCount((prev) => prev + loaded);
+      }
+    }
   }
 
   // Track whether user has scrolled up manually
@@ -725,13 +687,7 @@ const AgentChatPanel: Component = () => {
         taskListExpanded={taskListExpanded}
         setTaskListExpanded={setTaskListExpanded}
         todoCounts={todoCounts}
-        hasDismissedItems={hasDismissedItems}
-        dismissedTodoIds={dismissedTodoIds}
-        sessionTodoSource={sessionTodoSource}
-        dismissTodo={dismissTodo}
-        dismissTaskList={dismissTaskList}
-        discardTaskList={discardTaskList}
-        undismissAll={undismissAll}
+        onClear={clearTaskList}
       />
 
       <AgentFilesTouchedStrip

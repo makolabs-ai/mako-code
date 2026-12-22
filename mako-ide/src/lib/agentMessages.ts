@@ -16,6 +16,7 @@ export type BackendMessage = {
     function: { name: string; arguments: string };
   }>;
   tool_call_id?: string;
+  name?: string;
 };
 
 /**
@@ -41,6 +42,45 @@ export type BackendMessage = {
  */
 export function buildBackendMessages(messages: AgentMessage[]): BackendMessage[] {
   const out: BackendMessage[] = [];
+  let startIndex = 0;
+
+  // If a compaction card persisted the exact post-compaction wire snapshot
+  // (`compacted_messages`: `<context_summary>` + optional ack + verbatim tail),
+  // seed `out` from the latest snapshot and replay only messages AFTER that card.
+  // This keeps the wire prefix byte-identical across user turns (preserving KV
+  // prefix caching) and prevents re-compacting from message #1 on every turn.
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "system" && m.systemKind === "compaction") {
+      const snap = m.systemData?.compacted_messages;
+      if (Array.isArray(snap) && snap.length > 0) {
+        for (const raw of snap as Array<Record<string, unknown>>) {
+          const role = raw.role;
+          if (role !== "user" && role !== "assistant" && role !== "tool") continue;
+          const content =
+            typeof raw.content === "string"
+              ? raw.content
+              : raw.content === null || raw.content === undefined
+              ? ""
+              : JSON.stringify(raw.content);
+          const entry: BackendMessage = { role, content };
+          if (role === "tool" && typeof raw.tool_call_id === "string") {
+            entry.tool_call_id = raw.tool_call_id;
+          }
+          if (typeof raw.name === "string" && raw.name) {
+            entry.name = raw.name;
+          }
+          if (role === "assistant" && Array.isArray(raw.tool_calls) && raw.tool_calls.length > 0) {
+            entry.tool_calls = raw.tool_calls as BackendMessage["tool_calls"];
+          }
+          out.push(entry);
+        }
+        startIndex = i + 1;
+        break;
+      }
+    }
+  }
+
   let pendingText = "";
   let pendingCalls: Array<{ id: string; name: string; argsJson: string }> = [];
   let pendingResults: Array<{ id: string; content: string }> = [];
@@ -68,7 +108,8 @@ export function buildBackendMessages(messages: AgentMessage[]): BackendMessage[]
     pendingResults = [];
   }
 
-  for (const m of messages) {
+  for (let idx = startIndex; idx < messages.length; idx++) {
+    const m = messages[idx];
     if (m.role === "user") {
       flushAssistantTurn();
       out.push({
