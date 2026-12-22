@@ -322,23 +322,24 @@ pub async fn agent_stop(session_id: String) -> Result<(), String> {
     }
 }
 
-/// Check if a project has been initialized (has .clif/CLIF.md)
+/// Check if a project has been initialized (has .mako/MAKO.md)
 #[tauri::command]
-pub async fn clif_project_initialized(workspace_dir: String) -> bool {
-    std::path::Path::new(&workspace_dir).join(".clif").join("CLIF.md").exists()
+pub async fn mako_project_initialized(workspace_dir: String) -> bool {
+    std::path::Path::new(&workspace_dir).join(".mako").join("MAKO.md").exists() || std::path::Path::new(&workspace_dir).join(".mako").join("CLIF.md").exists()
 }
 
 /// Read CLIF.md content if it exists
 #[tauri::command]
-pub async fn clif_read_context(workspace_dir: String) -> Option<String> {
-    let path = std::path::Path::new(&workspace_dir).join(".clif").join("CLIF.md");
-    std::fs::read_to_string(path).ok()
+pub async fn mako_read_context(workspace_dir: String) -> Option<String> {
+    let mako_path = std::path::Path::new(&workspace_dir).join(".mako").join("MAKO.md");
+    let legacy_path = std::path::Path::new(&workspace_dir).join(".mako").join("CLIF.md");
+    std::fs::read_to_string(mako_path).or_else(|_| std::fs::read_to_string(legacy_path)).ok()
 }
 
 /// Initialize project context — runs a focused agent pass to analyze the codebase
-/// and write .clif/CLIF.md with architecture, stack, conventions, and key files.
+/// and write .mako/MAKO.md with architecture, stack, conventions, and key files.
 #[tauri::command]
-pub async fn clif_init_project(
+pub async fn mako_init_project(
     window: tauri::Window,
     workspace_dir: String,
     model: String,
@@ -350,7 +351,7 @@ pub async fn clif_init_project(
     let url = get_provider_url(&provider);
     let key = api_key.or_else(|| load_api_key(&provider));
 
-    let clif_dir = std::path::Path::new(&workspace_dir).join(".clif");
+    let clif_dir = std::path::Path::new(&workspace_dir).join(".mako");
     let _ = std::fs::create_dir_all(&clif_dir);
 
     let system_prompt = format!(
@@ -359,7 +360,7 @@ pub async fn clif_init_project(
          CLIF.md file that will help an AI coding agent understand this project quickly.\n\n\
          Use list_files to explore the structure, read key files (README, package.json, Cargo.toml, \
          pyproject.toml, go.mod, main entry points, config files), and search for patterns.\n\n\
-         Then write .clif/CLIF.md with exactly these sections:\n\
+         Then write .mako/MAKO.md with exactly these sections:\n\
          # Project Overview\n(1-2 sentences: what this project does)\n\n\
          # Tech Stack\n(bullet list: languages, frameworks, key dependencies with versions)\n\n\
          # Architecture\n(bullet list: key directories and what they do)\n\n\
@@ -374,7 +375,7 @@ pub async fn clif_init_project(
 
     let messages = vec![
         json!({ "role": "system", "content": system_prompt }),
-        json!({ "role": "user", "content": "Analyze this project and write .clif/CLIF.md now." }),
+        json!({ "role": "user", "content": "Analyze this project and write .mako/MAKO.md now." }),
     ];
 
     let raw_tools = tool_definitions();
@@ -388,7 +389,7 @@ pub async fn clif_init_project(
         sessions.insert(session_id.clone(), cancel_tx);
     }
 
-    let _ = app.emit_to(&label, "clif_init_progress", json!({
+    let _ = app.emit_to(&label, "mako_init_progress", json!({
         "step": 0, "total": 15, "message": "Starting codebase analysis..."
     }));
 
@@ -399,7 +400,7 @@ pub async fn clif_init_project(
 
     for _turn in 0..max_turns {
         if cancel_rx.try_recv().is_ok() {
-            let _ = app.emit_to(&label, "clif_init_done", json!({ "success": false, "message": "Cancelled" }));
+            let _ = app.emit_to(&label, "mako_init_done", json!({ "success": false, "message": "Cancelled" }));
             return Ok(());
         }
 
@@ -415,7 +416,7 @@ pub async fn clif_init_project(
             req = req.header("Authorization", format!("Bearer {}", k));
         }
         if provider == "openrouter" {
-            req = req.header("HTTP-Referer", "https://clif.dev").header("X-Title", "ClifPad");
+            req = req.header("HTTP-Referer", "https://makolabs.org").header("X-Title", "Mako Code");
         }
 
         let resp = req.json(&body).send().await.map_err(|e| format!("Request failed: {}", e))?;
@@ -482,7 +483,7 @@ pub async fn clif_init_project(
                     let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("...");
                     format!("Searching for \"{}\"", q)
                 }
-                "write_file" => "Writing .clif/CLIF.md".to_string(),
+                "write_file" => "Writing .mako/MAKO.md".to_string(),
                 "run_command" => {
                     let cmd = args.get("command").and_then(|v| v.as_str()).unwrap_or("...");
                     format!("Running: {}", truncate_utf8_head(cmd, 40))
@@ -491,7 +492,7 @@ pub async fn clif_init_project(
                 _ => format!("{}...", name),
             };
 
-            let _ = app.emit_to(&label, "clif_init_progress", json!({
+            let _ = app.emit_to(&label, "mako_init_progress", json!({
                 "step": step,
                 "total": max_turns,
                 "message": friendly,
@@ -502,7 +503,7 @@ pub async fn clif_init_project(
                 let summary = args.get("summary").and_then(|v| v.as_str()).unwrap_or("Project analyzed");
                 let clif_path = clif_dir.join("CLIF.md");
                 let exists = clif_path.exists();
-                let _ = app.emit_to(&label, "clif_init_done", json!({
+                let _ = app.emit_to(&label, "mako_init_done", json!({
                     "success": exists,
                     "message": summary,
                     "path": clif_path.to_string_lossy(),
@@ -519,7 +520,7 @@ pub async fn clif_init_project(
     }
 
     let clif_path = clif_dir.join("CLIF.md");
-    let _ = app.emit_to(&label, "clif_init_done", json!({
+    let _ = app.emit_to(&label, "mako_init_done", json!({
         "success": clif_path.exists(),
         "message": "Analysis complete",
         "path": clif_path.to_string_lossy(),

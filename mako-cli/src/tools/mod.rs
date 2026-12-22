@@ -1,4 +1,4 @@
-//! Tool definitions and execution for the ClifCode agent.
+//! Tool definitions and execution for the Mako CLI agent.
 
 mod fs_tools;
 mod schema;

@@ -20,9 +20,9 @@ export interface AgentHeaderBarProps {
   setApiKeyInput: Setter<string>;
   savingKey: Accessor<boolean>;
   handleSaveApiKey: () => Promise<void>;
-  clifInitializing: Accessor<boolean>;
-  clifExists: Accessor<boolean | null>;
-  clifInitProgress: Accessor<{ step: number; total: number; message: string; elapsed_secs: number }>;
+  makoInitializing: Accessor<boolean>;
+  makoExists: Accessor<boolean | null>;
+  makoInitProgress: Accessor<{ step: number; total: number; message: string; elapsed_secs: number }>;
   handleInitProject: () => Promise<void>;
   modelSearch: Accessor<string>;
   setModelSearch: Setter<string>;
@@ -43,7 +43,7 @@ export const AgentHeaderBar: Component<AgentHeaderBarProps> = (props) => {
     modelDropdownOpen, setModelDropdownOpen, openRouterModels, fetchOpenRouterModels,
     hasApiKey, showSettings, setShowSettings, handleProviderChange,
     apiKeyInput, setApiKeyInput, savingKey, handleSaveApiKey,
-    clifInitializing, clifExists, clifInitProgress, handleInitProject,
+    makoInitializing, makoExists, makoInitProgress, handleInitProject,
     modelSearch, setModelSearch, modelProviderFilter, setModelProviderFilter,
     modelSort, setModelSort, fetchingModels, filteredModels,
     ollamaModels, loadingOllamaModels, loadOllamaModels, handleModelChange,
@@ -89,15 +89,15 @@ export const AgentHeaderBar: Component<AgentHeaderBarProps> = (props) => {
               height: "22px",
               border: "1px solid var(--border-default)",
               background: "var(--bg-hover)",
-              color: clifInitializing()
+              color: makoInitializing()
                 ? "var(--accent-primary)"
-                : clifExists()
+                : makoExists()
                 ? "var(--accent-green)"
                 : "var(--text-muted)",
-              cursor: clifInitializing() ? "default" : "pointer",
+              cursor: makoInitializing() ? "default" : "pointer",
             }}
             onMouseEnter={(e) => {
-              if (!clifInitializing())
+              if (!makoInitializing())
                 (e.currentTarget as HTMLElement).style.background = "var(--bg-active)";
             }}
             onMouseLeave={(e) => {
@@ -105,19 +105,19 @@ export const AgentHeaderBar: Component<AgentHeaderBarProps> = (props) => {
             }}
             onClick={handleInitProject}
             title={
-              clifInitializing()
+              makoInitializing()
                 ? "Analyzing project..."
-                : clifExists()
-                ? "Re-initialize project context (CLIF.md exists)"
-                : "Initialize project context — analyze codebase and write .clif/CLIF.md"
+                : makoExists()
+                ? "Re-initialize project context (MAKO.md exists)"
+                : "Initialize project context — analyze codebase and write .mako/MAKO.md"
             }
           >
             <Show
-              when={clifInitializing()}
+              when={makoInitializing()}
               fallback={
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                  <Show when={clifExists()}>
+                  <Show when={makoExists()}>
                     <polyline points="9 11 12 14 22 4" />
                   </Show>
                 </svg>
@@ -174,8 +174,8 @@ export const AgentHeaderBar: Component<AgentHeaderBarProps> = (props) => {
       </Show>
 
       {/* Non-blocking init banner — appears at top of messages when scanning */}
-      <Show when={clifInitializing()}>
-        <InitProjectBanner progress={clifInitProgress()} />
+      <Show when={makoInitializing()}>
+        <InitProjectBanner progress={makoInitProgress()} />
       </Show>
 
       {/* placeholder for future ready indicator */}

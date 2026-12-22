@@ -36,7 +36,7 @@ pub struct ModelInfo {
 /// Get the path to the API keys storage file
 fn get_keys_file_path() -> Result<PathBuf, String> {
     let home = dirs_next().ok_or_else(|| "Could not determine home directory".to_string())?;
-    let config_dir = home.join(".clif");
+    let config_dir = crate::commands::settings::mako_config_dir().unwrap_or_else(|| home.join(".mako"));
     if !config_dir.exists() {
         fs::create_dir_all(&config_dir)
             .map_err(|e| format!("Failed to create config directory: {}", e))?;
@@ -129,8 +129,8 @@ pub async fn ai_chat(
     // Add OpenRouter-specific headers
     if provider == "openrouter" {
         req_builder = req_builder
-            .header("HTTP-Referer", "https://clif.dev")
-            .header("X-Title", "Clif");
+            .header("HTTP-Referer", "https://makolabs.org")
+            .header("X-Title", "Mako Code");
     }
 
     // Spawn the streaming task so we don't block the command
@@ -259,8 +259,8 @@ pub async fn ai_complete(
 
     if provider == "openrouter" {
         req_builder = req_builder
-            .header("HTTP-Referer", "https://clif.dev")
-            .header("X-Title", "Clif");
+            .header("HTTP-Referer", "https://makolabs.org")
+            .header("X-Title", "Mako Code");
     }
 
     let response = req_builder
@@ -491,8 +491,8 @@ Respond with ONLY the commit message, nothing else."#,
         if provider == "openrouter" {
             req_builder = req_builder
                 .header("Authorization", format!("Bearer {}", key))
-                .header("HTTP-Referer", "https://clifcode.io")
-                .header("X-Title", "ClifPad");
+                .header("HTTP-Referer", "https://makolabs.org")
+                .header("X-Title", "Mako Code");
         } else {
             req_builder = req_builder.header("Authorization", format!("Bearer {}", key));
         }
@@ -605,8 +605,8 @@ Only real issues. Be brief."#,
         if provider == "openrouter" {
             req_builder = req_builder
                 .header("Authorization", format!("Bearer {}", key))
-                .header("HTTP-Referer", "https://clifcode.io")
-                .header("X-Title", "ClifPad");
+                .header("HTTP-Referer", "https://makolabs.org")
+                .header("X-Title", "Mako Code");
         } else {
             req_builder = req_builder.header("Authorization", format!("Bearer {}", key));
         }

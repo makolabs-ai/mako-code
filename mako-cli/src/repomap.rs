@@ -19,7 +19,7 @@ const IDENTITY_FILES: &[&str] = &[
     "Makefile",
     "docker-compose.yml",
     "Dockerfile",
-    ".clifcode.toml",
+    ".mako.toml",
 ];
 
 const SKIP_DIRS: &[&str] = &[

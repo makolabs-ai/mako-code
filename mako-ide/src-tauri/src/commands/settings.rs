@@ -1,10 +1,46 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Once;
+
+static MIGRATE_ONCE: Once = Once::new();
+
+fn copy_dir_missing(src: &Path, dst: &Path) {
+    let Ok(entries) = fs::read_dir(src) else { return };
+    let _ = fs::create_dir_all(dst);
+    for entry in entries.flatten() {
+        let s = entry.path();
+        let d = dst.join(entry.file_name());
+        if s.is_dir() {
+            copy_dir_missing(&s, &d);
+        } else if !d.exists() {
+            let _ = fs::copy(&s, &d);
+        }
+    }
+}
+
+/// Idempotently copy legacy `~/.clif` settings, API keys, and chat sessions
+/// into `~/.mako` if not already present (leaving `~/.clif` untouched as backup).
+pub fn migrate_legacy_clif_dir_once() {
+    MIGRATE_ONCE.call_once(|| {
+        let Some(home) = get_home_dir() else { return };
+        let legacy = home.join(".clif");
+        let target = home.join(".mako");
+        if legacy.is_dir() {
+            copy_dir_missing(&legacy, &target);
+        }
+    });
+}
+
+/// Canonical Mako Code user data directory (`~/.mako`), auto-migrating from
+/// legacy `~/.clif` on first access so no saved sessions or keys are lost.
+pub fn mako_config_dir() -> Option<PathBuf> {
+    migrate_legacy_clif_dir_once();
+    Some(get_home_dir()?.join(".mako"))
+}
 
 /// Get the path to the settings file
 fn get_settings_path() -> Result<PathBuf, String> {
-    let home = get_home_dir().ok_or_else(|| "Could not determine home directory".to_string())?;
-    let config_dir = home.join(".clif");
+    let config_dir = mako_config_dir().ok_or_else(|| "Could not determine home directory".to_string())?;
     if !config_dir.exists() {
         fs::create_dir_all(&config_dir)
             .map_err(|e| format!("Failed to create config directory: {}", e))?;
@@ -76,8 +112,8 @@ pub fn set_settings(settings: serde_json::Value) -> Result<(), String> {
 #[tauri::command]
 pub async fn save_agent_history(workspace_dir: String, data: serde_json::Value) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let home = get_home_dir().ok_or("Could not determine home directory")?;
-        let sessions_dir = home.join(".clif").join("agent_sessions");
+        let config_dir = mako_config_dir().ok_or("Could not determine home directory")?;
+        let sessions_dir = config_dir.join("agent_sessions");
         fs::create_dir_all(&sessions_dir)
             .map_err(|e| format!("Failed to create sessions dir: {}", e))?;
 
@@ -102,9 +138,9 @@ pub async fn save_agent_history(workspace_dir: String, data: serde_json::Value) 
 #[tauri::command]
 pub async fn load_agent_history(workspace_dir: String) -> Option<serde_json::Value> {
     tokio::task::spawn_blocking(move || {
-        let home = get_home_dir()?;
+        let config_dir = mako_config_dir()?;
         let key = format!("{:x}", md5_hash(&workspace_dir));
-        let path = home.join(".clif").join("agent_sessions").join(format!("{}.json", key));
+        let path = config_dir.join("agent_sessions").join(format!("{}.json", key));
         let content = fs::read_to_string(path).ok()?;
         serde_json::from_str(&content).ok()
     })
@@ -114,7 +150,7 @@ pub async fn load_agent_history(workspace_dir: String) -> Option<serde_json::Val
 }
 
 fn archive_path_for(workspace_dir: &str, tab_id: &str) -> Option<PathBuf> {
-    let home = get_home_dir()?;
+    let config_dir = mako_config_dir()?;
     let key = format!("{:x}", md5_hash(workspace_dir));
     let safe_tab: String = tab_id
         .chars()
@@ -123,7 +159,7 @@ fn archive_path_for(workspace_dir: &str, tab_id: &str) -> Option<PathBuf> {
         .collect();
     let tab_part = if safe_tab.is_empty() { "default".to_string() } else { safe_tab };
     Some(
-        home.join(".clif")
+        config_dir
             .join("agent_sessions")
             .join(format!("{}_{}.archive.jsonl", key, tab_part)),
     )

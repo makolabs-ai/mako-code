@@ -122,7 +122,7 @@ function toggleZenMode() {
 // Top-level view mode. Only Code (normal IDE) remains; retained as a single-
 // value type so existing `viewMode()` callers keep working.
 export type ViewMode = "code";
-const VIEW_MODE_STORAGE_KEY = "clif.viewMode";
+const VIEW_MODE_STORAGE_KEY = "mako.viewMode";
 // Clean up any stale persisted value from earlier builds that auto-remembered
 // review mode. Safe no-op if the key is missing.
 try {

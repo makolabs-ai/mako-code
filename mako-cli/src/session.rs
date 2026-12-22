@@ -17,7 +17,7 @@ pub struct Session {
 
 fn sessions_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".clifcode").join("sessions")
+    PathBuf::from(home).join(".mako-cli").join("sessions")
 }
 
 /// Save a session to disk

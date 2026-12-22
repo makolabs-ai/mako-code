@@ -11,7 +11,7 @@ const CHECK_INTERVAL_SECS: u64 = 86400; // 24 hours
 fn cache_path() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     PathBuf::from(home)
-        .join(".clifcode")
+        .join(".mako-cli")
         .join("update_check.json")
 }
 
@@ -58,17 +58,17 @@ fn is_newer(a: &str, b: &str) -> bool {
 /// Map the current OS + arch to the GitHub release artifact name.
 fn platform_binary() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("clifcode-aarch64-apple-darwin"),
-        ("macos", "x86_64") => Some("clifcode-x86_64-apple-darwin"),
-        ("linux", "aarch64") => Some("clifcode-aarch64-unknown-linux-gnu"),
-        ("linux", "x86_64") => Some("clifcode-x86_64-unknown-linux-gnu"),
-        ("windows", "aarch64") => Some("clifcode-aarch64-pc-windows-msvc.exe"),
-        ("windows", "x86_64") => Some("clifcode-x86_64-pc-windows-msvc.exe"),
+        ("macos", "aarch64") => Some("mako-aarch64-apple-darwin"),
+        ("macos", "x86_64") => Some("mako-x86_64-apple-darwin"),
+        ("linux", "aarch64") => Some("mako-aarch64-unknown-linux-gnu"),
+        ("linux", "x86_64") => Some("mako-x86_64-unknown-linux-gnu"),
+        ("windows", "aarch64") => Some("mako-aarch64-pc-windows-msvc.exe"),
+        ("windows", "x86_64") => Some("mako-x86_64-pc-windows-msvc.exe"),
         _ => None,
     }
 }
 
-/// Query GitHub releases API for the latest `clifcode-v*` release.
+/// Query GitHub releases API for the latest `mako-v*` release.
 /// Returns `(version, download_url)` only when a newer version exists.
 pub fn check_for_update() -> Option<(String, String)> {
     // Honour the 24-hour cache
@@ -85,7 +85,7 @@ pub fn check_for_update() -> Option<(String, String)> {
     let api_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10");
 
     let resp = ureq::get(&api_url)
-        .set("User-Agent", "clifcode-updater")
+        .set("User-Agent", "mako-updater")
         .set("Accept", "application/vnd.github.v3+json")
         .call()
         .ok()?;
@@ -95,10 +95,10 @@ pub fn check_for_update() -> Option<(String, String)> {
 
     for release in &releases {
         let tag = release.get("tag_name").and_then(|v| v.as_str())?;
-        if !tag.starts_with("clifcode-v") {
+        if !tag.starts_with("mako-v") {
             continue;
         }
-        let version = tag.trim_start_matches("clifcode-v").to_string();
+        let version = tag.trim_start_matches("mako-v").to_string();
 
         let assets = release.get("assets").and_then(|v| v.as_array())?;
         for asset in assets {
@@ -153,13 +153,13 @@ pub fn perform_update(url: &str, version: &str) -> Result<(), String> {
 
     println!();
     println!(
-        "  {}Downloading ClifCode v{version}...{}",
+        "  {}Downloading Mako CLI v{version}...{}",
         ui::DIM,
         ui::RESET
     );
 
     let resp = ureq::get(url)
-        .set("User-Agent", "clifcode-updater")
+        .set("User-Agent", "mako-updater")
         .call()
         .map_err(|e| format!("Download failed: {e}"))?;
 
@@ -211,7 +211,7 @@ pub fn perform_update(url: &str, version: &str) -> Result<(), String> {
         ui::RESET
     );
     println!(
-        "  {}Restart ClifCode to use the new version.{}",
+        "  {}Restart Mako CLI to use the new version.{}",
         ui::DIM,
         ui::RESET
     );

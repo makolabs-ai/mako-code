@@ -52,3 +52,5 @@ yarn-error.log*
 coverage/
 .nyc_output/
 openrouter_activity_*.csv
+
+.mako/tool-output/

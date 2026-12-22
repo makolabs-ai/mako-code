@@ -137,12 +137,12 @@ pub(super) fn cap_or_spill_tool_result(workspace_dir: &str, tool_call_id: &str, 
         format!("{}.txt", safe_id)
     };
 
-    let spill_dir = Path::new(workspace_dir).join(".clif").join("tool-output");
+    let spill_dir = Path::new(workspace_dir).join(".mako").join("tool-output");
     let spill_note = if std::fs::create_dir_all(&spill_dir).is_ok() {
         let spill_path = spill_dir.join(&file_name);
         if std::fs::write(&spill_path, result).is_ok() {
             format!(
-                "Full output ({} bytes) saved to .clif/tool-output/{} — use read_file with offset/limit to inspect.",
+                "Full output ({} bytes) saved to .mako/tool-output/{} — use read_file with offset/limit to inspect.",
                 result.len(),
                 file_name
             )

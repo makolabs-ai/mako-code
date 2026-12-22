@@ -41,9 +41,9 @@ impl std::fmt::Display for Autonomy {
 
 #[derive(Parser)]
 #[command(
-    name = "clifcode",
+    name = "mako",
     version = env!("CARGO_PKG_VERSION"),
-    about = "ClifCode — AI coding assistant",
+    about = "Mako CLI — AI coding assistant",
     long_about = "AI coding assistant with tool-calling agent loop.\n\
         Works with any OpenAI-compatible API, Ollama, or local models.\n\
         Runs in any terminal."
@@ -99,7 +99,7 @@ pub(crate) fn print_help() {
     println!();
     println!("  {}{}Commands{}", ui::BOLD, ui::WHITE, ui::RESET);
     println!(
-        "  {}Type any coding task and ClifCode will solve it.{}",
+        "  {}Type any coding task and Mako CLI will solve it.{}",
         ui::DIM,
         ui::RESET
     );
@@ -118,7 +118,7 @@ pub(crate) fn print_help() {
         ("resume", "Resume a saved session"),
         ("cost", "Show token usage and cost"),
         ("clear", "Clear screen"),
-        ("quit", "Exit ClifCode"),
+        ("quit", "Exit Mako CLI"),
     ];
     for (cmd, desc) in &session_cmds {
         println!(
@@ -223,7 +223,7 @@ pub(crate) fn print_help() {
     );
     let git_cmds = [
         ("status", "Git status"),
-        ("undo", "Undo last ClifCode commit"),
+        ("undo", "Undo last Mako CLI commit"),
     ];
     for (cmd, desc) in &git_cmds {
         println!(

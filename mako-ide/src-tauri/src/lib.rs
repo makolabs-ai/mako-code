@@ -10,15 +10,15 @@ use tauri::{Emitter, Manager};
 fn build_menu(app: &tauri::AppHandle) -> Result<tauri::menu::Menu<tauri::Wry>, tauri::Error> {
     use tauri::menu::{MenuBuilder, SubmenuBuilder, PredefinedMenuItem, MenuItemBuilder};
 
-    let about_item = MenuItemBuilder::with_id("about_clif", "About ClifPad")
+    let about_item = MenuItemBuilder::with_id("about_mako", "About Mako Code")
         .build(app)?;
 
     let new_window = MenuItemBuilder::with_id("new_window", "New Window")
         .accelerator("CmdOrCtrl+Shift+N")
         .build(app)?;
 
-    // On macOS the first submenu becomes the app menu (bold "ClifPad" in the menu bar)
-    let app_menu = SubmenuBuilder::new(app, "ClifPad")
+    // On macOS the first submenu becomes the app menu (bold "Mako Code" in the menu bar)
+    let app_menu = SubmenuBuilder::new(app, "Mako Code")
         .item(&about_item)
         .separator()
         .item(&PredefinedMenuItem::hide(app, None)?)
@@ -59,6 +59,7 @@ fn build_menu(app: &tauri::AppHandle) -> Result<tauri::menu::Menu<tauri::Wry>, t
 
 pub fn run() {
     env_logger::init();
+    commands::settings::migrate_legacy_clif_dir_once();
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
@@ -80,7 +81,7 @@ pub fn run() {
                         let _ = commands::window::create_window(app).await;
                     });
                 }
-                "about_clif" => {
+                "about_mako" => {
                     let _ = app.emit("show-about", ());
                 }
                 _ => {}
@@ -173,9 +174,9 @@ pub fn run() {
             commands::indexer::index_find_symbol,
             commands::indexer::index_search,
             commands::indexer::index_touch_file,
-            commands::agent::clif_project_initialized,
-            commands::agent::clif_read_context,
-            commands::agent::clif_init_project,
+            commands::agent::mako_project_initialized,
+            commands::agent::mako_read_context,
+            commands::agent::mako_init_project,
             commands::security::scan_files_security,
             commands::security::scan_repo_security,
             commands::lsp::lsp_start,

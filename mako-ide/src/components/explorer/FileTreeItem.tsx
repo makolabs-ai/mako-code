@@ -202,7 +202,7 @@ const FileTreeItem: Component<FileTreeItemProps> = (props) => {
     if (e.dataTransfer) {
       e.dataTransfer.effectAllowed = "move";
       e.dataTransfer.setData("text/plain", props.entry.path);
-      e.dataTransfer.setData("application/x-clif-entry", JSON.stringify({
+      e.dataTransfer.setData("application/x-mako-entry", JSON.stringify({
         path: props.entry.path,
         name: props.entry.name,
         is_dir: props.entry.is_dir,
@@ -230,7 +230,7 @@ const FileTreeItem: Component<FileTreeItemProps> = (props) => {
 
     if (!props.entry.is_dir || !e.dataTransfer) return;
 
-    const sourceData = e.dataTransfer.getData("application/x-clif-entry");
+    const sourceData = e.dataTransfer.getData("application/x-mako-entry");
     if (!sourceData) return;
 
     const source = JSON.parse(sourceData) as { path: string; name: string; is_dir: boolean };

@@ -264,11 +264,11 @@ export async function initAgentListeners(_doSendAgentMessage: SendQueuedFn) {
       } catch {
         if (result.trim().startsWith("Error:")) isErr = true;
       }
-      // Keep UI RAM bounded (full outputs are spilled to `.clif/tool-output/` and Debug tab)
+      // Keep UI RAM bounded (full outputs are spilled to `.mako/tool-output/` and Debug tab)
       const MAX_RAM_TOOL_CHARS = 8_192;
       const ramResult =
         result.length > MAX_RAM_TOOL_CHARS
-          ? `${result.slice(0, 5_000)}\n\n[... ${result.length - 8_000} chars trimmed in UI RAM; open Debug tab or .clif/tool-output/ for full output ...]\n\n${result.slice(result.length - 3_000)}`
+          ? `${result.slice(0, 5_000)}\n\n[... ${result.length - 8_000} chars trimmed in UI RAM; open Debug tab or .mako/tool-output/ for full output ...]\n\n${result.slice(result.length - 3_000)}`
           : result;
       setAgentMessages(
         produce((msgs) => {

@@ -42,7 +42,7 @@ export interface AgentComposerProps {
   voiceState: Accessor<"idle" | "listening" | "transcribing">;
   toggleVoiceInput: () => Promise<void>;
   handleSend: (force?: boolean) => Promise<void>;
-  clifInitializing: Accessor<boolean>;
+  makoInitializing: Accessor<boolean>;
   agentMode: Accessor<"agent" | "ask" | "plan">;
   setAgentMode: Setter<"agent" | "ask" | "plan">;
   webSearchEnabled: Accessor<boolean>;
@@ -56,7 +56,7 @@ export const AgentComposer: Component<AgentComposerProps> = (props) => {
     mentionQuery, setMentionQuery, mentionIndex, setMentionIndex, setMentionStart,
     mentionSuggestions, selectMention, pastedImages, removePastedImage,
     contextFiles, setIsUserScrolledUp, scrollToBottom, buildContext, addActiveFileAsContext, autoResize, handleKeyDown, handlePaste,
-    voiceState, toggleVoiceInput, handleSend, clifInitializing,
+    voiceState, toggleVoiceInput, handleSend, makoInitializing,
     agentMode, setAgentMode, webSearchEnabled, setWebSearchEnabled,
   } = props;
   return (
@@ -292,7 +292,7 @@ export const AgentComposer: Component<AgentComposerProps> = (props) => {
             placeholder={
               queuedMessages().length > 0
                 ? `${queuedMessages().length} queued — Shift+Enter to force`
-                : (agentStreaming() || clifInitializing())
+                : (agentStreaming() || makoInitializing())
                 ? "Type to queue..."
                 : "Ask Mako... (@ files, / workflows)"
             }

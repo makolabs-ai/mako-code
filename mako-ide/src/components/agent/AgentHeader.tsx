@@ -17,9 +17,9 @@ interface AgentHeaderProps {
   onOpenModelBrowser: () => void;
   onOpenSettings: () => void;
   hasApiKey: boolean | null;
-  clifInitializing: boolean;
-  clifExists: boolean | null;
-  clifInitProgress: { step: number; total: number; message: string; elapsed_secs: number };
+  makoInitializing: boolean;
+  makoExists: boolean | null;
+  makoInitProgress: { step: number; total: number; message: string; elapsed_secs: number };
   modelDropdownOpen: boolean;
   openRouterModels: OpenRouterModel[];
 }
@@ -129,24 +129,24 @@ const AgentHeader: Component<AgentHeaderProps> = (props) => {
             class="flex items-center justify-center shrink-0"
             style={{
               width: "28px", height: "28px",
-              color: props.clifInitializing ? "var(--accent-primary)" : props.clifExists ? "var(--accent-green)" : "var(--text-muted)",
+              color: props.makoInitializing ? "var(--accent-primary)" : props.makoExists ? "var(--accent-green)" : "var(--text-muted)",
               background: "transparent", border: "none",
-              cursor: props.clifInitializing ? "default" : "pointer",
+              cursor: props.makoInitializing ? "default" : "pointer",
               "font-size": "13px",
             }}
-            onMouseEnter={(e) => { if (!props.clifInitializing) (e.currentTarget as HTMLElement).style.background = "var(--bg-hover)"; }}
+            onMouseEnter={(e) => { if (!props.makoInitializing) (e.currentTarget as HTMLElement).style.background = "var(--bg-hover)"; }}
             onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "transparent"; }}
             onClick={props.onInitProject}
-            title={props.clifInitializing
+            title={props.makoInitializing
               ? "Analyzing project..."
-              : props.clifExists
-              ? "Re-initialize project context (CLIF.md exists)"
-              : "Initialize project context — analyze codebase and write .clif/CLIF.md"}
+              : props.makoExists
+              ? "Re-initialize project context (MAKO.md exists)"
+              : "Initialize project context — analyze codebase and write .mako/MAKO.md"}
           >
-            <Show when={props.clifInitializing} fallback={
+            <Show when={props.makoInitializing} fallback={
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
-                <Show when={props.clifExists}>
+                <Show when={props.makoExists}>
                   <polyline points="9 11 12 14 22 4" />
                 </Show>
               </svg>

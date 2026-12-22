@@ -3,9 +3,9 @@
 //! tree, never gets committed to git, and survives `rm -rf .clif/`.
 //!
 //! Path layout:
-//!   macOS:   ~/Library/Caches/com.clif.pad/index/<workspace-hash>/snapshot.json
-//!   Linux:   ~/.cache/clif-pad/index/<workspace-hash>/snapshot.json
-//!   Windows: %LOCALAPPDATA%/clif-pad/index/<workspace-hash>/snapshot.json
+//!   macOS:   ~/Library/Caches/ai.makolabs.makocode/index/<workspace-hash>/snapshot.json
+//!   Linux:   ~/.cache/mako-code/index/<workspace-hash>/snapshot.json
+//!   Windows: %LOCALAPPDATA%/mako-code/index/<workspace-hash>/snapshot.json
 //!
 //! `<workspace-hash>` is a short DefaultHasher digest of the absolute
 //! workspace path — collision-resistant enough for a dev-machine cache, no
@@ -33,22 +33,22 @@ fn cache_root() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Ok(home) = std::env::var("HOME") {
-            return Path::new(&home).join("Library/Caches/com.clif.pad");
+            return Path::new(&home).join("Library/Caches/ai.makolabs.makocode");
         }
     }
     #[cfg(target_os = "linux")]
     {
         if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
-            return Path::new(&xdg).join("clif-pad");
+            return Path::new(&xdg).join("mako-code");
         }
         if let Ok(home) = std::env::var("HOME") {
-            return Path::new(&home).join(".cache/clif-pad");
+            return Path::new(&home).join(".cache/mako-code");
         }
     }
     #[cfg(target_os = "windows")]
     {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            return Path::new(&local).join("clif-pad");
+            return Path::new(&local).join("mako-code");
         }
     }
     // Fallback — last resort, keeps things working in odd environments.

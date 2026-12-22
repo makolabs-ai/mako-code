@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key>
-  <string>dev.clif.pad</string>
+  <string>ai.makolabs.makocode</string>
   <key>CFBundleName</key>
   <string>Mako Code</string>
   <key>NSMicrophoneUsageDescription</key>

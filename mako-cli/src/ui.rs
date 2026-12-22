@@ -111,7 +111,7 @@ pub fn print_error(text: &str) {
 
 pub fn print_assistant(text: &str) {
     println!();
-    print!("  {BOLD}{BRIGHT_MAGENTA}\u{2726} ClifCode{RESET}  ");
+    print!("  {BOLD}{BRIGHT_MAGENTA}\u{2726} Mako CLI{RESET}  ");
     let rendered = render_markdown(text);
     for (i, line) in rendered.lines().enumerate() {
         if i == 0 {

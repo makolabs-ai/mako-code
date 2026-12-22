@@ -1,5 +1,5 @@
 [package]
-name = "clifcode"
+name = "mako-cli"
 version = "1.45.1"
 edition = "2021"
 description = "Open-source AI coding agent for your terminal — tool-calling loop, streaming, sessions, any provider"
@@ -11,7 +11,7 @@ keywords = ["ai", "coding", "agent", "tui", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 
 [[bin]]
-name = "clifcode"
+name = "mako-cli"
 path = "src/main.rs"
 
 [dependencies]

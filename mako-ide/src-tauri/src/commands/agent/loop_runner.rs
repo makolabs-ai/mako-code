@@ -57,14 +57,15 @@ pub(super) async fn run_agent_loop(
             }
         }
         if _turn > 0 && _turn % 100 == 0 {
-            let clif_path = std::path::Path::new(&workspace_dir).join(".clif").join("CLIF.md");
-            if let Ok(clif_content) = std::fs::read_to_string(&clif_path) {
+            let mako_path = std::path::Path::new(&workspace_dir).join(".mako").join("MAKO.md");
+            let legacy_path = std::path::Path::new(&workspace_dir).join(".clif").join("CLIF.md");
+            if let Ok(clif_content) = std::fs::read_to_string(&mako_path).or_else(|_| std::fs::read_to_string(&legacy_path)) {
                 conversation.push(json!({
                     "role": "user",
                     "content": format!(
                         "<project_context_refresh>\n{}\n\n\
                          If you have made structural changes to the project during this session \
-                         (new files, renamed modules, changed dependencies), update .clif/CLIF.md \
+                         (new files, renamed modules, changed dependencies), update .mako/MAKO.md \
                          to reflect them using write_file.\n</project_context_refresh>",
                         clif_content
                     ),
@@ -735,7 +736,7 @@ pub(super) async fn run_agent_loop(
                 json!({ "tool_call_id": call.id, "result": &result }),
             );
 
-            // Spill oversized outputs to `.clif/tool-output/` so nothing is silently lost
+            // Spill oversized outputs to `.mako/tool-output/` so nothing is silently lost
             let context_result = cap_or_spill_tool_result(&workspace_dir, &call.id, &result);
 
             conversation.push(json!({

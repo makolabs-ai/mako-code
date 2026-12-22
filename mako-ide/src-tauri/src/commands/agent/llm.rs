@@ -88,7 +88,7 @@ pub(super) async fn run_explore_subagent(
     };
 
     let sub_system = format!(
-        "You are an isolated read-only Codebase Explorer subagent for ClifPad.\n\
+        "You are an isolated read-only Codebase Explorer subagent for Mako Code.\n\
          Workspace: {}\n{}\
          Use read_file, list_files, search, find_file, and find_symbol to thoroughly answer the question.\n\
          Be concise and concrete: cite exact file paths, symbol names, and line numbers. Do NOT attempt to edit files.",
@@ -195,7 +195,7 @@ pub(super) async fn run_explore_subagent(
     tool_success(json!("Subagent reached its 12-step exploration limit. Ask a narrower follow-up question or inspect the cited files directly."))
 }
 
-/// Load patterns from `.clif-ignore` in the workspace root.
+/// Load patterns from `.makoignore` in the workspace root.
 /// Falls back to an empty list if the file doesn't exist.
 
 pub(super) fn get_provider_url(provider: &str) -> String {
@@ -208,7 +208,7 @@ pub(super) fn get_provider_url(provider: &str) -> String {
 /// Load API key from stored keys
 pub(super) fn load_api_key(provider: &str) -> Option<String> {
     let home = std::env::var("HOME").ok()?;
-    let keys_path = format!("{}/.clif/api_keys.json", home);
+    let keys_path = crate::commands::settings::mako_config_dir().map(|d| d.join("api_keys.json")).unwrap_or_else(|| std::path::PathBuf::from(format!("{}/.mako/api_keys.json", home)));
     let content = std::fs::read_to_string(keys_path).ok()?;
     let keys: serde_json::Value = serde_json::from_str(&content).ok()?;
     keys.get(provider).and_then(|k| k.as_str()).map(|s| s.to_string())

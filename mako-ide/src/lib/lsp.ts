@@ -1,5 +1,5 @@
 /**
- * LSP Client for ClifPad
+ * LSP Client for Mako Code
  *
  * Bridges Monaco Editor ↔ Rust LSP backend via Tauri IPC.
  * The Rust backend spawns language servers (rust-analyzer, typescript-language-server, etc.)

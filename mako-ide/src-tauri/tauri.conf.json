@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/nickt4/tauri-v2-schema/main/tauri.conf.json",
-  "productName": "ClifPad",
+  "productName": "Mako Code",
   "version": "1.77.1",
-  "identifier": "com.clif.app",
+  "identifier": "ai.makolabs.makocode",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "ClifPad — No folder open",
+        "title": "Mako Code — No folder open",
         "width": 1400,
         "height": 900,
         "decorations": true,
@@ -54,7 +54,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg2NTZBOEM4NDk2NkIxMjkKUldRcHNXWkp5S2hXaG01dUViZUxIVHAvYXZVR3JKRVZVdjkvc1M2UGZsNkN0ejBja2lnKzA0YS8K",
       "endpoints": [
-        "https://github.com/DLhugly/Clif-Code/releases/latest/download/latest.json"
+        "https://github.com/makolabs-ai/mako-code/releases/latest/download/latest.json"
       ]
     }
   }

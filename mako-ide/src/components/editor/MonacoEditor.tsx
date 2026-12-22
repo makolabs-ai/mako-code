@@ -51,7 +51,7 @@ function getOrCreateModel(path: string, content: string, language: string): mona
 }
 
 function getMonacoThemeName(t: Theme): string {
-  return `clif-${t}`;
+  return `mako-${t}`;
 }
 
 const MonacoEditor: Component = () => {
@@ -165,7 +165,7 @@ const MonacoEditor: Component = () => {
 
     const text = payload.isReplace ? payload.code : `\n${payload.code}`;
     editor.pushUndoStop();
-    editor.executeEdits("clif-inline-ai", [{ range, text, forceMoveMarkers: true }]);
+    editor.executeEdits("mako-inline-ai", [{ range, text, forceMoveMarkers: true }]);
     editor.pushUndoStop();
     editor.focus();
   }
@@ -196,7 +196,7 @@ const MonacoEditor: Component = () => {
   onMount(() => {
     // Register all 5 themes
     for (const [name, themeData] of Object.entries(monacoThemes)) {
-      monaco.editor.defineTheme(`clif-${name}`, themeData);
+      monaco.editor.defineTheme(`mako-${name}`, themeData);
     }
 
     editorInstance = monaco.editor.create(containerRef, {
@@ -477,7 +477,7 @@ const MonacoEditor: Component = () => {
             onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = "transparent"; }}
             onClick={() => sendSelectionToAgent("ask")}
           >
-            Ask Clif
+            Ask Mako
           </button>
         </div>
       </Show>

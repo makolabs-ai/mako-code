@@ -110,7 +110,7 @@ pub(crate) fn run_turn(
                 if !files_changed.is_empty() && git::is_git_repo(workspace) {
                     if ui::confirm("Commit changes?") {
                         let msg =
-                            format!("ClifCode: {}", summary.chars().take(72).collect::<String>());
+                            format!("Mako CLI: {}", summary.chars().take(72).collect::<String>());
                         match git::git_commit_with_confirmation(workspace, &msg) {
                             Ok(hash) => ui::print_dim(&format!("    [committed {hash}]")),
                             Err(e) => ui::print_dim(&format!("    [commit skipped: {e}]")),
@@ -257,7 +257,7 @@ pub(crate) fn run_turn(
 
     if !files_changed.is_empty() && git::is_git_repo(workspace) {
         if ui::confirm("Commit changes?") {
-            let msg = format!("ClifCode: modified {}", files_changed.join(", "));
+            let msg = format!("Mako CLI: modified {}", files_changed.join(", "));
             match git::git_commit_with_confirmation(workspace, &msg) {
                 Ok(hash) => ui::print_dim(&format!("    [committed {hash}]")),
                 Err(e) => ui::print_dim(&format!("    [commit skipped: {e}]")),

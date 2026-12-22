@@ -1,10 +1,10 @@
 [package]
-name = "clifpad"
+name = "mako-code"
 version = "1.77.1"
 edition = "2021"
 
 [lib]
-name = "clifpad_lib"
+name = "mako_code_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

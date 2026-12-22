@@ -41,12 +41,13 @@ const LARGE_FILE_THRESHOLD = 512 * 1024; // 512 KB
 const [projectRoot, setProjectRoot] = createSignal<string | null>(null);
 
 // Recent folders (persisted in localStorage, reactive via signal)
-const RECENT_FOLDERS_KEY = "clif-recent-folders";
+const RECENT_FOLDERS_KEY = "mako-recent-folders";
+const LEGACY_RECENT_FOLDERS_KEY = "clif-recent-folders";
 const MAX_RECENT_FOLDERS = 10;
 
 function loadRecentFromStorage(): string[] {
   try {
-    const stored = localStorage.getItem(RECENT_FOLDERS_KEY);
+    const stored = localStorage.getItem(RECENT_FOLDERS_KEY) ?? localStorage.getItem(LEGACY_RECENT_FOLDERS_KEY);
     return stored ? JSON.parse(stored) : [];
   } catch {
     return [];

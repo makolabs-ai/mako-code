@@ -41,9 +41,10 @@ pub(super) fn build_system_prompt(workspace_dir: &str) -> String {
     }
 
     // Load .clifrules project rules file if it exists (user-defined agent instructions)
-    let rules_path = std::path::Path::new(workspace_dir).join(".clifrules");
-    if let Ok(rules_content) = std::fs::read_to_string(&rules_path) {
-        prompt.push_str("\n\n## Project Rules (from .clifrules)\n\n");
+    let mako_rules = std::path::Path::new(workspace_dir).join(".makorules");
+    let legacy_rules = std::path::Path::new(workspace_dir).join(".clifrules");
+    if let Ok(rules_content) = std::fs::read_to_string(&mako_rules).or_else(|_| std::fs::read_to_string(&legacy_rules)) {
+        prompt.push_str("\n\n## Project Rules (from .makorules)\n\n");
         prompt.push_str(&rules_content);
         prompt.push_str("\n\n---\n");
     }
@@ -197,7 +198,7 @@ pub(super) fn mode_from_context(context: Option<&str>) -> AgentMode {
 
 /// Execute a tool call and return the result
 
-pub(super) fn load_clif_ignore(workspace_dir: &str) -> Vec<String> {
+pub(super) fn load_mako_ignore(workspace_dir: &str) -> Vec<String> {
     let path = std::path::Path::new(workspace_dir).join(".clif-ignore");
     match std::fs::read_to_string(path) {
         Ok(content) => content
@@ -212,7 +213,7 @@ pub(super) fn load_clif_ignore(workspace_dir: &str) -> Vec<String> {
 /// Returns true if the given relative path or filename should be ignored
 /// based on the patterns loaded from `.clif-ignore`.
 /// Supports exact name matches and simple glob-style `*` prefix/suffix patterns.
-pub(super) fn is_clif_ignored(name: &str, rel_path: &str, patterns: &[String]) -> bool {
+pub(super) fn is_mako_ignored(name: &str, rel_path: &str, patterns: &[String]) -> bool {
     for pattern in patterns {
         let p = pattern.as_str();
         if p == name || p == rel_path {
@@ -239,7 +240,7 @@ pub(super) fn build_workspace_snapshot(workspace_dir: &str) -> String {
     let root = std::path::Path::new(workspace_dir);
     let builtin_skip = ["node_modules", ".git", "target", "dist", ".next", "__pycache__", ".venv", "build", "out"];
     // Feature #4: load user-defined ignore patterns from .clif-ignore
-    let clif_ignore = load_clif_ignore(workspace_dir);
+    let clif_ignore = load_mako_ignore(workspace_dir);
     let mut lines = Vec::new();
     let cap = 3000;
 
@@ -254,7 +255,7 @@ pub(super) fn build_workspace_snapshot(workspace_dir: &str) -> String {
             // Check user-defined ignore patterns
             let rel = e.path().strip_prefix(root).unwrap_or(e.path())
                 .to_string_lossy().to_string();
-            if is_clif_ignored(&name, &rel, &clif_ignore) { return false; }
+            if is_mako_ignored(&name, &rel, &clif_ignore) { return false; }
             true
         })
     {

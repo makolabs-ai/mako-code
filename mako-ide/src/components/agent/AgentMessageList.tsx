@@ -15,7 +15,7 @@ export interface AgentMessageListProps {
   setMessagesEndRef: (el: HTMLDivElement) => void;
   handleScroll: () => void;
   hasApiKey: Accessor<boolean | null>;
-  clifInitializing: Accessor<boolean>;
+  makoInitializing: Accessor<boolean>;
   setShowSettings: Setter<boolean>;
   buildContext: () => AgentContext | undefined;
   setInputValue: Setter<string>;
@@ -37,7 +37,7 @@ export interface AgentMessageListProps {
 
 export const AgentMessageList: Component<AgentMessageListProps> = (props) => {
   const {
-    handleScroll, hasApiKey, clifInitializing, setShowSettings,
+    handleScroll, hasApiKey, makoInitializing, setShowSettings,
     buildContext, setInputValue, hiddenCount, loadMoreMessages,
     groupedVisibleMessages, expandedGroups, setExpandedGroups,
     pendingCommand, setPendingCommand, thinkingExpanded, setThinkingExpanded,
@@ -55,11 +55,11 @@ export const AgentMessageList: Component<AgentMessageListProps> = (props) => {
           fallback={
             <EmptyState
               hasApiKey={hasApiKey}
-              clifInitializing={clifInitializing}
+              makoInitializing={makoInitializing}
               projectRoot={projectRoot}
               onOpenApiKey={() => setShowSettings(true)}
               onSelectPrompt={(text, autoSend) => {
-                if (autoSend && !agentStreaming() && !clifInitializing()) {
+                if (autoSend && !agentStreaming() && !makoInitializing()) {
                   void sendAgentMessage(text, buildContext());
                 } else {
                   setInputValue(text);

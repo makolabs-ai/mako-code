@@ -44,7 +44,7 @@ impl Conversation {
 
         let mut system_parts = vec![
             format!(
-                "You are Mako Code (formerly ClifCode), an AI assistant that helps with coding and file tasks.\n\
+                "You are Mako Code (formerly Mako CLI), an AI assistant that helps with coding and file tasks.\n\
                  Workspace: {workspace}\n\
                  Mode: {autonomy}\n\
                  Max turns: {}\n\n\
@@ -85,10 +85,10 @@ impl Conversation {
             }
         }
 
-        // Load .clifrules project rules file if it exists
-        let rules_path = std::path::Path::new(workspace).join(".clifrules");
+        // Load .makorules project rules file if it exists
+        let rules_path = std::path::Path::new(workspace).join(".makorules");
         if let Ok(rules_content) = std::fs::read_to_string(&rules_path) {
-            system_parts.push(format!("Project Rules (.clifrules):\n{rules_content}"));
+            system_parts.push(format!("Project Rules (.makorules):\n{rules_content}"));
         }
 
         let system_content = system_parts.join("\n\n");

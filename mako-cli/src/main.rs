@@ -1,4 +1,4 @@
-//! ClifCode — AI coding assistant.
+//! Mako CLI — AI coding assistant.
 //!
 //! A TUI that runs in any terminal.
 //! Supports multiple backends:
@@ -6,11 +6,11 @@
 //!   - Ollama: local LLM server
 //!   - Stub: testing mode (no model needed)
 //!
-//! Install: cargo install --path clifcode
+//! Install: cargo install --path mako
 //! Usage:
-//!   clifcode                                    # auto-detect backend
-//!   clifcode --backend api --api-model gpt-4o
-//!   clifcode --backend ollama --api-model codellama
+//!   mako                                    # auto-detect backend
+//!   mako --backend api --api-model gpt-4o
+//!   mako --backend ollama --api-model codellama
 
 mod backend;
 mod config;
@@ -455,7 +455,7 @@ fn main() -> Result<()> {
             }
             "version" | "ver" | "v" => {
                 println!(
-                    "  {}ClifCode{} v{}",
+                    "  {}Mako CLI{} v{}",
                     ui::BOLD,
                     ui::RESET,
                     update::current_version()

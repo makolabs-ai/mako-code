@@ -42,14 +42,14 @@ pub fn git_commit_with_confirmation(workspace: &str, message: &str) -> Result<St
         return Err("No changes to commit".into());
     }
 
-    // Commit with ClifCode as author
+    // Commit with Mako CLI as author
     let output = Command::new("git")
         .args([
             "commit",
             "-m",
             message,
             "--author",
-            "ClifCode <clifcode@local>",
+            "Mako CLI <mako@local>",
         ])
         .current_dir(workspace)
         .output()
@@ -70,9 +70,9 @@ pub fn git_commit_with_confirmation(workspace: &str, message: &str) -> Result<St
     }
 }
 
-/// Undo the last ClifCode commit (soft reset — keeps changes in working dir)
+/// Undo the last Mako CLI commit (soft reset — keeps changes in working dir)
 pub fn git_undo(workspace: &str) -> Result<String, String> {
-    // Verify last commit was by ClifCode
+    // Verify last commit was by Mako CLI
     let log = Command::new("git")
         .args(["log", "-1", "--format=%an|%s"])
         .current_dir(workspace)
@@ -80,8 +80,8 @@ pub fn git_undo(workspace: &str) -> Result<String, String> {
         .map_err(|e| format!("git log failed: {e}"))?;
 
     let log_str = String::from_utf8_lossy(&log.stdout).trim().to_string();
-    if !log_str.starts_with("ClifCode|") {
-        return Err("Last commit was not by ClifCode — refusing to undo".into());
+    if !log_str.starts_with("Mako CLI|") {
+        return Err("Last commit was not by Mako CLI — refusing to undo".into());
     }
 
     let message = log_str.splitn(2, '|').nth(1).unwrap_or("").to_string();

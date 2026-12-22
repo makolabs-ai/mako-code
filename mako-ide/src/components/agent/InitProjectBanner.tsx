@@ -45,7 +45,7 @@ const InitProjectBanner: Component<InitProjectBannerProps> = (props) => {
       {/* Bottom row: step count + hint */}
       <div class="flex items-center justify-between mt-1">
         <span style={{ "font-size": "10px", color: "var(--text-muted)" }}>
-          Step {props.progress.step} / ~{props.progress.total} — building .clif/CLIF.md
+          Step {props.progress.step} / ~{props.progress.total} — building .mako/MAKO.md
         </span>
         <span style={{ "font-size": "10px", color: "var(--text-muted)" }}>
           You can chat while this runs

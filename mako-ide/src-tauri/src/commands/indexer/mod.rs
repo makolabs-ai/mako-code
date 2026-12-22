@@ -1,6 +1,6 @@
 //! Deterministic codebase indexer. Zero LLM, zero network. Produces a
 //! symbol table + BM25 text index + recency scores under
-//! `<workspace>/.clif/index/snapshot.json`. The agent queries it via
+//! `<workspace>/.mako/index/snapshot.json`. The agent queries it via
 //! `index_find_symbol` and `index_search`, and the frontend surfaces build
 //! progress in the status bar.
 //!
@@ -41,7 +41,7 @@ fn is_skip_dir(name: &str) -> bool {
         | ".svelte-kit" | ".parcel-cache" | ".cache" | ".turbo" | "out" | "coverage"
         | "__pycache__" | ".pytest_cache" | ".venv" | "venv" | "env"
         | ".gradle" | ".mvn" | "vendor" | "bin" | "obj"
-        | ".DS_Store" | ".idea" | ".vscode" | ".clif"
+        | ".DS_Store" | ".idea" | ".vscode" | ".mako" | ".clif"
     )
 }
 

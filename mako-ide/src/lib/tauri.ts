@@ -386,22 +386,22 @@ export async function agentRevertAll(conversationId: string): Promise<number> {
   return invoke("agent_revert_all", { conversationId });
 }
 
-// CLIF.md project context
-export async function clifProjectInitialized(workspaceDir: string): Promise<boolean> {
-  return invoke("clif_project_initialized", { workspaceDir });
+// MAKO.md project context
+export async function makoProjectInitialized(workspaceDir: string): Promise<boolean> {
+  return invoke("mako_project_initialized", { workspaceDir });
 }
 
-export async function clifReadContext(workspaceDir: string): Promise<string | null> {
-  return invoke("clif_read_context", { workspaceDir });
+export async function makoReadContext(workspaceDir: string): Promise<string | null> {
+  return invoke("mako_read_context", { workspaceDir });
 }
 
-export async function clifInitProject(
+export async function makoInitProject(
   workspaceDir: string,
   model: string,
   apiKey: string | null,
   provider: string,
 ): Promise<void> {
-  return invoke("clif_init_project", { workspaceDir, model, apiKey, provider });
+  return invoke("mako_init_project", { workspaceDir, model, apiKey, provider });
 }
 
 // Agent chat history persistence

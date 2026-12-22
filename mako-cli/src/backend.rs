@@ -119,11 +119,11 @@ fn stub_response(messages: &[serde_json::Value]) -> Result<ChatResponse> {
         })
     } else if last_content.len() < 20 {
         Ok(ChatResponse {
-            content: "Hello! I'm ClifCode. Give me a coding task and I'll get to work.".into(),
+            content: "Hello! I'm Mako CLI. Give me a coding task and I'll get to work.".into(),
             tool_calls: vec![],
             raw_message: serde_json::json!({
                 "role": "assistant",
-                "content": "Hello! I'm ClifCode. Give me a coding task and I'll get to work."
+                "content": "Hello! I'm Mako CLI. Give me a coding task and I'll get to work."
             }),
             streamed: false,
             usage: None,
@@ -331,7 +331,7 @@ fn api_chat_stream(
             if !token.is_empty() {
                 if !started_printing {
                     print!(
-                        "\n  {}{}\u{2726} ClifCode{}  ",
+                        "\n  {}{}\u{2726} Mako CLI{}  ",
                         ui::BOLD,
                         ui::BRIGHT_MAGENTA,
                         ui::RESET
@@ -401,7 +401,7 @@ fn api_chat_stream(
     if !line_buffer.is_empty() {
         if !started_printing {
             print!(
-                "\n  {}{}\u{2726} ClifCode{}  ",
+                "\n  {}{}\u{2726} Mako CLI{}  ",
                 ui::BOLD,
                 ui::BRIGHT_MAGENTA,
                 ui::RESET

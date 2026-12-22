@@ -39,7 +39,7 @@ const instances = new Map<string, TerminalInstance>();
 interface TerminalPanelProps {
   ref?: (ref: TerminalPanelRef) => void;
   workingDir?: string;
-  onLaunchClifCode?: () => void;
+  onLaunchMakoCode?: () => void;
   onLaunchClaude?: () => void;
 }
 
@@ -339,7 +339,7 @@ const TerminalPanel: Component<TerminalPanelProps> = (props) => {
 
         {/* Launch Terminal Agents + New terminal + Clear buttons */}
         <div class="flex items-center shrink-0" style={{ padding: "0 6px", gap: "4px" }}>
-          <Show when={props.onLaunchClifCode && props.onLaunchClaude}>
+          <Show when={props.onLaunchMakoCode && props.onLaunchClaude}>
             <span style={{ "font-size": "10px", color: "var(--text-muted)", opacity: 0.7, "margin-right": "2px" }}>CLI:</span>
             <button
               class="flex items-center justify-center"
@@ -356,7 +356,7 @@ const TerminalPanel: Component<TerminalPanelProps> = (props) => {
               }}
               onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text-primary)"; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-muted)"; }}
-              onClick={props.onLaunchClifCode}
+              onClick={props.onLaunchMakoCode}
               title={t("terminal.launchMakoCli")}
             >
               Mako CLI

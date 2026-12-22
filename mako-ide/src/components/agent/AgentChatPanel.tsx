@@ -32,7 +32,7 @@ import { currentBranch } from "../../stores/gitStore";
 import { settings, updateSettings } from "../../stores/settingsStore";
 import { fontSize } from "../../stores/uiStore";
 import { showToast } from "../../stores/toastStore";
-import { getApiKey, setApiKey as saveApiKey, agentApproveCommand, agentRevertFile, agentRevertAll, clifProjectInitialized, clifInitProject, getModels } from "../../lib/tauri";
+import { getApiKey, setApiKey as saveApiKey, agentApproveCommand, agentRevertFile, agentRevertAll, makoProjectInitialized, makoInitProject, getModels } from "../../lib/tauri";
 import { createVoiceController, type VoiceController } from "../../lib/voice";
 import { activeLocale } from "../../lib/i18n";
 import ChatMessage from "./ChatMessage";
@@ -89,9 +89,9 @@ const AgentChatPanel: Component = () => {
   });
 
   const [pendingCommand, setPendingCommand] = createSignal<{ sessionId: string; command: string; toolCallId: string; prefix?: string } | null>(null);
-  const [clifInitializing, setClifInitializing] = createSignal(false);
-  const [clifInitProgress, setClifInitProgress] = createSignal<{ step: number; total: number; message: string; elapsed_secs: number }>({ step: 0, total: 15, message: "", elapsed_secs: 0 });
-  const [clifExists, setClifExists] = createSignal<boolean | null>(null); // null = checking
+  const [makoInitializing, setMakoInitializing] = createSignal(false);
+  const [makoInitProgress, setMakoInitProgress] = createSignal<{ step: number; total: number; message: string; elapsed_secs: number }>({ step: 0, total: 15, message: "", elapsed_secs: 0 });
+  const [makoExists, setMakoExists] = createSignal<boolean | null>(null); // null = checking
   const [webSearchEnabled, setWebSearchEnabled] = createSignal(false);
   const [mentionActive, setMentionActive] = createSignal(false);
   const [mentionQuery, setMentionQuery] = createSignal("");
@@ -203,22 +203,22 @@ const AgentChatPanel: Component = () => {
     );
 
     // Listen for init progress and completion
-    const unlistenProgress = await appWindow.listen<{ step: number; total: number; message: string; elapsed_secs: number }>("clif_init_progress", (event) => {
-      setClifInitProgress(event.payload);
+    const unlistenProgress = await appWindow.listen<{ step: number; total: number; message: string; elapsed_secs: number }>("mako_init_progress", (event) => {
+      setMakoInitProgress(event.payload);
     });
-    const unlistenDone = await appWindow.listen<{ success: boolean; message: string }>("clif_init_done", (event) => {
-      setClifInitializing(false);
-      setClifInitProgress({ step: 0, total: 15, message: "", elapsed_secs: 0 });
+    const unlistenDone = await appWindow.listen<{ success: boolean; message: string }>("mako_init_done", (event) => {
+      setMakoInitializing(false);
+      setMakoInitProgress({ step: 0, total: 15, message: "", elapsed_secs: 0 });
       if (event.payload.success) {
-        setClifExists(true);
+        setMakoExists(true);
       }
     });
 
     onCleanup(() => { unlisten(); unlistenProgress(); unlistenDone(); });
 
-    // Check if CLIF.md exists for current project
+    // Check if MAKO.md exists for current project
     if (projectRoot()) {
-      clifProjectInitialized(projectRoot()!).then((exists) => setClifExists(exists));
+      makoProjectInitialized(projectRoot()!).then((exists) => setMakoExists(exists));
     }
   });
 
@@ -411,37 +411,37 @@ const AgentChatPanel: Component = () => {
     return Object.keys(ctx).length > 0 ? ctx : undefined;
   }
 
-  // Re-check CLIF.md when project changes, auto-init if missing
+  // Re-check MAKO.md when project changes, auto-init if missing
   createEffect(() => {
     const root = projectRoot();
     if (root) {
       // Restore chat history for new project
       restoreAgentHistory(root);
 
-      setClifExists(null);
-      clifProjectInitialized(root).then((exists) => {
-        setClifExists(exists);
-        // Auto-init in background if no CLIF.md and we have an API key
+      setMakoExists(null);
+      makoProjectInitialized(root).then((exists) => {
+        setMakoExists(exists);
+        // Auto-init in background if no MAKO.md and we have an API key
         if (!exists && settings().aiProvider !== "ollama") {
           handleInitProject();
         }
       });
     } else {
-      setClifExists(null);
+      setMakoExists(null);
     }
   });
 
   async function handleInitProject() {
     const root = projectRoot();
-    if (!root || clifInitializing()) return;
+    if (!root || makoInitializing()) return;
     const key = await getApiKey(settings().aiProvider).catch(() => null);
-    setClifInitializing(true);
-    setClifInitProgress({ step: 0, total: 15, message: "Starting analysis...", elapsed_secs: 0 });
+    setMakoInitializing(true);
+    setMakoInitProgress({ step: 0, total: 15, message: "Starting analysis...", elapsed_secs: 0 });
     try {
-      await clifInitProject(root, settings().aiModel, key, settings().aiProvider);
+      await makoInitProject(root, settings().aiModel, key, settings().aiProvider);
     } catch (e) {
-      setClifInitializing(false);
-      setClifInitProgress({ step: 0, total: 15, message: "", elapsed_secs: 0 });
+      setMakoInitializing(false);
+      setMakoInitProgress({ step: 0, total: 15, message: "", elapsed_secs: 0 });
     }
   }
 
@@ -467,7 +467,7 @@ const AgentChatPanel: Component = () => {
       } else {
         await forcePushAgent(text, ctx, undefined, imagesToSend);
       }
-    } else if (agentStreaming() || clifInitializing()) {
+    } else if (agentStreaming() || makoInitializing()) {
       // Queue the message
       sendAgentMessage(text, ctx, undefined, imagesToSend);
     } else {
@@ -627,9 +627,9 @@ const AgentChatPanel: Component = () => {
         setApiKeyInput={setApiKeyInput}
         savingKey={savingKey}
         handleSaveApiKey={handleSaveApiKey}
-        clifInitializing={clifInitializing}
-        clifExists={clifExists}
-        clifInitProgress={clifInitProgress}
+        makoInitializing={makoInitializing}
+        makoExists={makoExists}
+        makoInitProgress={makoInitProgress}
         handleInitProject={handleInitProject}
         modelSearch={modelSearch}
         setModelSearch={setModelSearch}
@@ -650,7 +650,7 @@ const AgentChatPanel: Component = () => {
         setMessagesEndRef={(el) => { messagesEndRef = el; }}
         handleScroll={handleScroll}
         hasApiKey={hasApiKey}
-        clifInitializing={clifInitializing}
+        makoInitializing={makoInitializing}
         setShowSettings={setShowSettings}
         buildContext={buildContext}
         setInputValue={setInputValue}
@@ -728,7 +728,7 @@ const AgentChatPanel: Component = () => {
         voiceState={voiceState}
         toggleVoiceInput={toggleVoiceInput}
         handleSend={handleSend}
-        clifInitializing={clifInitializing}
+        makoInitializing={makoInitializing}
         agentMode={agentMode}
         setAgentMode={setAgentMode}
         webSearchEnabled={webSearchEnabled}

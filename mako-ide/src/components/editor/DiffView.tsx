@@ -12,7 +12,7 @@ interface DiffViewProps {
 }
 
 function getMonacoThemeName(t: Theme): string {
-  return `clif-${t}`;
+  return `mako-${t}`;
 }
 
 const DiffView: Component<DiffViewProps> = (props) => {
@@ -24,7 +24,7 @@ const DiffView: Component<DiffViewProps> = (props) => {
   onMount(() => {
     // Ensure themes are defined (may already be defined by MonacoEditor)
     for (const [name, themeData] of Object.entries(monacoThemes)) {
-      monaco.editor.defineTheme(`clif-${name}`, themeData);
+      monaco.editor.defineTheme(`mako-${name}`, themeData);
     }
 
     diffEditor = monaco.editor.createDiffEditor(containerRef, {

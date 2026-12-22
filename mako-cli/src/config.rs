@@ -51,7 +51,20 @@ pub const PROVIDERS: &[ProviderInfo] = &[
 
 pub fn config_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(home).join(".clifcode")
+    {
+        let target = PathBuf::from(&home).join(".mako-cli");
+        let legacy = PathBuf::from(&home).join(".clifcode");
+        if !target.exists() && legacy.is_dir() {
+            let _ = std::fs::create_dir_all(&target);
+            if let Ok(entries) = std::fs::read_dir(&legacy) {
+                for e in entries.flatten() {
+                    let s = e.path();
+                    if s.is_file() { let _ = std::fs::copy(&s, target.join(e.file_name())); }
+                }
+            }
+        }
+        target
+    }
 }
 
 pub fn config_path() -> PathBuf {
@@ -215,7 +228,7 @@ pub fn interactive_setup() -> Option<(String, String, String)> {
 
     println!();
     println!(
-        "  {}Saved to ~/.clifcode/config.json{}",
+        "  {}Saved to ~/.mako/config.json{}",
         ui::GREEN,
         ui::RESET
     );

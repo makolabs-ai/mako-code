@@ -15,7 +15,7 @@ const FileTree: Component<{ onOpenFolder?: () => void; onCloneRepo?: () => void;
     const root = projectRoot();
     if (!root || !e.dataTransfer) return;
 
-    const sourceData = e.dataTransfer.getData("application/x-clif-entry");
+    const sourceData = e.dataTransfer.getData("application/x-mako-entry");
     if (!sourceData) return;
 
     const source = JSON.parse(sourceData) as { path: string; name: string; is_dir: boolean };

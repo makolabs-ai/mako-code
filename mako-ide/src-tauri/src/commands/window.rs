@@ -7,7 +7,7 @@ pub async fn create_window(app: tauri::AppHandle) -> Result<String, String> {
         &label,
         tauri::WebviewUrl::App("index.html".into()),
     )
-    .title("Clif")
+    .title("Mako Code")
     .inner_size(1400.0, 900.0)
     .build()
     .map_err(|e| format!("Failed to create window: {}", e))?;

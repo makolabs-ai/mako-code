@@ -301,7 +301,7 @@ use std::collections::HashMap;
 
     #[test]
     fn canonicalize_for_write_allows_new_nested_dirs_and_blocks_escape() {
-        let tmp = std::env::temp_dir().join(format!("clif_canon_test_{}", uuid::Uuid::new_v4()));
+        let tmp = std::env::temp_dir().join(format!("mako_canon_test_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&tmp).unwrap();
         let ws = tmp.to_string_lossy().to_string();
 
@@ -310,7 +310,7 @@ use std::collections::HashMap;
         assert!(ok_res.is_ok(), "expected nested new path to succeed: {:?}", ok_res);
 
         // Traversal outside workspace must fail
-        let bad_res = ensure_path_in_workspace("../../outside_clif_test.txt", &ws, true);
+        let bad_res = ensure_path_in_workspace("../../outside_mako_test.txt", &ws, true);
         assert!(bad_res.is_err(), "expected traversal outside workspace to fail");
 
         let _ = std::fs::remove_dir_all(&tmp);

@@ -1,7 +1,7 @@
 use serde_json::json;
 use tauri::Emitter;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use super::prompt::{is_clif_ignored, load_clif_ignore, AgentMode};
+use super::prompt::{is_mako_ignored, load_mako_ignore, AgentMode};
 use super::state::*;
 use super::tools_util::*;
 
@@ -460,8 +460,8 @@ pub(super) async fn execute_tool(
                 }
             };
 
-            // Feature #4: load .clif-ignore and filter results
-            let clif_ignore = load_clif_ignore(workspace_dir);
+            // Feature #4: load .makoignore and filter results
+            let clif_ignore = load_mako_ignore(workspace_dir);
 
             let results = crate::commands::search::search_files(full_path.to_string_lossy().to_string(), query.to_string(), None);
             match results {
@@ -478,7 +478,7 @@ pub(super) async fn execute_tool(
                                     .file_name()
                                     .map(|n| n.to_string_lossy().to_string())
                                     .unwrap_or_default();
-                                !is_clif_ignored(&file_name, &r.file, &clif_ignore)
+                                !is_mako_ignored(&file_name, &r.file, &clif_ignore)
                             })
                             .take(50)
                             .map(|r| format!("{}:{}: {}", r.file, r.line, r.content.trim()))

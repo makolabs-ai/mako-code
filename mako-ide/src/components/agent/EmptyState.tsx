@@ -5,7 +5,7 @@ import { SparkleIcon } from "./icons";
 
 interface EmptyStateProps {
   hasApiKey: () => boolean | null;
-  clifInitializing: () => boolean;
+  makoInitializing: () => boolean;
   projectRoot: () => string | null;
   onSelectPrompt?: (text: string, autoSend?: boolean) => void;
   onOpenApiKey?: () => void;
@@ -106,7 +106,7 @@ const EmptyState: Component<EmptyStateProps> = (props) => {
       >
         <div class="flex flex-col items-center gap-1 max-w-[300px]">
           <p class="text-center font-semibold" style={{ color: "var(--text-primary)", "font-size": "13px" }}>
-            <Show when={props.clifInitializing()} fallback="What should we build next?">
+            <Show when={props.makoInitializing()} fallback="What should we build next?">
               Scanning your codebase...
             </Show>
           </p>

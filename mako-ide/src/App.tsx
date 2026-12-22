@@ -43,10 +43,10 @@ const App: Component = () => {
     }
   }
 
-  function handleLaunchClifCode() {
+  function handleLaunchMakoCode() {
     const root = projectRoot();
     if (terminalRef && root) {
-      terminalRef.sendCommand(`clifcode -w ${JSON.stringify(root)}\n`);
+      terminalRef.sendCommand(`mako-cli -w ${JSON.stringify(root)}\n`);
     }
   }
 
@@ -231,7 +231,7 @@ function handleSidebarResize(e: MouseEvent) {
 
     initKeybindings();
 
-    // Listen for "About ClifPad" from the system menu
+    // Listen for "About Mako Code" from the system menu
     const { listen } = await import("@tauri-apps/api/event");
     listen("show-about", () => setShowAbout(true));
   });
@@ -300,7 +300,7 @@ function handleSidebarResize(e: MouseEvent) {
                 <TerminalPanel
                 ref={(r) => (terminalRef = r)}
                 workingDir={projectRoot() || undefined}
-                onLaunchClifCode={handleLaunchClifCode}
+                onLaunchMakoCode={handleLaunchMakoCode}
                 onLaunchClaude={handleLaunchClaude}
               />
               </Suspense>
