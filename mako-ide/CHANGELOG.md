@@ -1,3 +1,10 @@
+## [1.77.1](https://github.com/makolabs-ai/mako-code/compare/v1.77.0...v1.77.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **voice): embed macOS Info.plist for mic TCC; feat(editor:** image & HEIC viewer ([c6b93cf](https://github.com/makolabs-ai/mako-code/commit/c6b93cf5bcb2beaf3b568c5c0b556f5cad1f9dd3))
+
 # [1.77.0](https://github.com/makolabs-ai/mako-code/compare/v1.76.1...v1.77.0) (2026-12-22)
 
 
