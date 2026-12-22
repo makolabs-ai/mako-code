@@ -19,6 +19,16 @@ export async function readFile(path: string): Promise<string> {
   return invoke("read_file", { path });
 }
 
+export interface ImageDataPayload {
+  data_url: string;
+  mime: string;
+  bytes: number;
+}
+
+export async function readImageDataUrl(path: string): Promise<ImageDataPayload> {
+  return invoke("read_image_data_url", { path });
+}
+
 export async function writeFile(path: string, content: string): Promise<void> {
   return invoke("write_file", { path, content });
 }

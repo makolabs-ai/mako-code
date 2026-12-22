@@ -1,7 +1,11 @@
 import { createSignal, createMemo } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 import type { FileEntry, OpenFile } from "../types/files";
-import { readDir, readFile, writeFile, watchDir, onFileChanged, gitShow } from "../lib/tauri";
+import { readDir, readFile, readImageDataUrl, writeFile, watchDir, onFileChanged, gitShow } from "../lib/tauri";
+
+const IMAGE_EXTENSIONS = new Set([
+  "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif", "heic", "heif", "tif", "tiff",
+]);
 import { getLanguageFromExtension, getFileName, getFileExtension } from "../lib/utils";
 import { showToast } from "./toastStore";
 import { clearAgentState } from "./agentStore";
@@ -285,9 +289,29 @@ async function openFile(path: string) {
   if (path.startsWith("browser://")) return;
 
   try {
-    const content = await readFile(path);
     const name = getFileName(path);
-    const ext = getFileExtension(name);
+    const ext = (getFileExtension(name) || "").toLowerCase();
+
+    if (IMAGE_EXTENSIONS.has(ext)) {
+      const payload = await readImageDataUrl(path);
+      setOpenFiles(
+        produce((files) => {
+          files.push({
+            path,
+            name,
+            content: payload.data_url,
+            language: "image",
+            isDirty: false,
+            isImage: true,
+            imageMeta: { bytes: payload.bytes, mime: payload.mime },
+          });
+        })
+      );
+      setActiveFilePath(path);
+      return;
+    }
+
+    const content = await readFile(path);
     const language = getLanguageFromExtension(ext);
 
     setOpenFiles(
@@ -298,6 +322,7 @@ async function openFile(path: string) {
     setActiveFilePath(path);
   } catch (e) {
     console.error("Failed to open file:", e);
+    showToast(`Failed to open file: ${e instanceof Error ? e.message : String(e)}`, "error");
   }
 }
 

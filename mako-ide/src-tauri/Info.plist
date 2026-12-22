@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleIdentifier</key>
+  <string>dev.clif.pad</string>
+  <key>CFBundleName</key>
+  <string>Mako Code</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Mako Code uses the microphone for voice dictation in the AI coding chat.</string>
   <key>NSSpeechRecognitionUsageDescription</key>

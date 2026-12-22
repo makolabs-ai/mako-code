@@ -9,6 +9,7 @@ const MonacoEditor = lazy(() => import("../editor/MonacoEditor"));
 const MarkdownPreview = lazy(() => import("../editor/MarkdownPreview"));
 const BrowserPanel = lazy(() => import("../editor/BrowserPanel"));
 const DiffView = lazy(() => import("../editor/DiffView"));
+const ImageViewer = lazy(() => import("../editor/ImageViewer"));
 
 interface EditorAreaProps {
   onOpenFolder?: () => void;
@@ -311,16 +312,20 @@ const EditorArea: Component<EditorAreaProps> = (props) => {
             }
           >
             <Show when={activeFile()?.isBrowser} fallback={
-              <Show when={activeFile()?.isDiff} fallback={
-                <Show when={activeFile()?.isPreview} fallback={<MonacoEditor />}>
-                  <MarkdownPreview />
+              <Show when={activeFile()?.isImage} fallback={
+                <Show when={activeFile()?.isDiff} fallback={
+                  <Show when={activeFile()?.isPreview} fallback={<MonacoEditor />}>
+                    <MarkdownPreview />
+                  </Show>
+                }>
+                  <DiffView
+                    original={activeFile()?.originalContent ?? ""}
+                    modified={activeFile()?.content ?? ""}
+                    language={activeFile()?.language ?? ""}
+                  />
                 </Show>
               }>
-                <DiffView
-                  original={activeFile()?.originalContent ?? ""}
-                  modified={activeFile()?.content ?? ""}
-                  language={activeFile()?.language ?? ""}
-                />
+                <ImageViewer />
               </Show>
             }>
               <BrowserPanel />

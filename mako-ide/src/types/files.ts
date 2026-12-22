@@ -15,5 +15,7 @@ export interface OpenFile {
   isPreview?: boolean;
   isBrowser?: boolean;
   isDiff?: boolean;
+  isImage?: boolean;
+  imageMeta?: { bytes: number; mime: string };
   originalContent?: string;
 }

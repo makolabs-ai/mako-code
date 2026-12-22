@@ -233,3 +233,98 @@ pub async fn watch_dir(
     .await
     .map_err(|e| format!("Watcher task failed: {}", e))?
 }
+
+#[derive(serde::Serialize)]
+pub struct ImageDataPayload {
+    pub data_url: String,
+    pub mime: String,
+    pub bytes: usize,
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn read_image_data_url(path: String) -> Result<ImageDataPayload, String> {
+    tokio::task::spawn_blocking(move || {
+        const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+        let p = Path::new(&path);
+        let meta = fs::metadata(p).map_err(|e| format!("Failed to stat image: {}", e))?;
+        if meta.len() > MAX_IMAGE_BYTES {
+            return Err(format!("Image is too large to preview ({:.1} MB, max 25 MB)", meta.len() as f64 / 1_048_576.0));
+        }
+
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_lowercase())
+            .unwrap_or_default();
+
+        let (raw_bytes, mime): (Vec<u8>, &'static str) = match ext.as_str() {
+            "png" => (fs::read(p).map_err(|e| format!("Failed to read image: {}", e))?, "image/png"),
+            "jpg" | "jpeg" => (fs::read(p).map_err(|e| format!("Failed to read image: {}", e))?, "image/jpeg"),
+            "webp" => (fs::read(p).map_err(|e| format!("Failed to read image: {}", e))?, "image/webp"),
+            "gif" => (fs::read(p).map_err(|e| format!("Failed to read image: {}", e))?, "image/gif"),
+            "svg" => (fs::read(p).map_err(|e| format!("Failed to read image: {}", e))?, "image/svg+xml"),
+            "bmp" => (fs::read(p).map_err(|e| format!("Failed to read image: {}", e))?, "image/bmp"),
+            "ico" => (fs::read(p).map_err(|e| format!("Failed to read image: {}", e))?, "image/x-icon"),
+            "avif" => (fs::read(p).map_err(|e| format!("Failed to read image: {}", e))?, "image/avif"),
+            "heic" | "heif" | "tif" | "tiff" => {
+                #[cfg(target_os = "macos")]
+                {
+                    let tmp_out = std::env::temp_dir().join(format!(
+                        "mako_preview_{}.jpg",
+                        uuid::Uuid::new_v4()
+                    ));
+                    let status = std::process::Command::new("/usr/bin/sips")
+                        .args(["-s", "format", "jpeg", "-s", "formatOptions", "88"])
+                        .arg(p)
+                        .arg("--out")
+                        .arg(&tmp_out)
+                        .output()
+                        .map_err(|e| format!("Failed to run macOS sips converter: {}", e))?;
+                    if !status.status.success() {
+                        let _ = fs::remove_file(&tmp_out);
+                        return Err(format!(
+                            "Failed to convert {} image: {}",
+                            ext.to_uppercase(),
+                            String::from_utf8_lossy(&status.stderr).trim()
+                        ));
+                    }
+                    let converted = fs::read(&tmp_out)
+                        .map_err(|e| format!("Failed to read converted preview: {}", e));
+                    let _ = fs::remove_file(&tmp_out);
+                    (converted?, "image/jpeg")
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    return Err(format!("{} preview requires macOS sips conversion", ext.to_uppercase()));
+                }
+            }
+            _ => return Err(format!("Unsupported image format: .{}", ext)),
+        };
+
+        let original_size = meta.len() as usize;
+        let b64 = base64_encode(&raw_bytes);
+        Ok(ImageDataPayload {
+            data_url: format!("data:{};base64,{}", mime, b64),
+            mime: mime.to_string(),
+            bytes: original_size,
+        })
+    })
+    .await
+    .map_err(|e| format!("Image load task failed: {}", e))?
+}
