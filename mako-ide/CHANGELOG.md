@@ -1,3 +1,10 @@
+# [1.77.0](https://github.com/makolabs-ai/mako-code/compare/v1.76.1...v1.77.0) (2026-12-22)
+
+
+### Features
+
+* **agent:** first-principles epoch compaction and universal prefix caching ([4cca5f4](https://github.com/makolabs-ai/mako-code/commit/4cca5f4f20a21a21f316b3b2fee9a8e85dd297bb))
+
 ## [1.76.1](https://github.com/makolabs-ai/mako-code/compare/v1.76.0...v1.76.1) (2026-12-22)
 
 
