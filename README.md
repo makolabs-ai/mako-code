@@ -44,8 +44,9 @@ Desktop IDE (`.dmg`, `.exe`, `.deb`, `.AppImage`): **[Download Latest Release](h
 
 ### What's Inside
 
-- **`mako-ide/` (Desktop IDE):** Monaco editor (70+ languages), native PTY terminal, built-in Rust git + diff graph, pre-commit secret scanner, and an autonomous agent sidebar.
-- **`mako-cli/` (Terminal Agent):** Pure Rust binary with 3 autonomy modes (`suggest`, `auto-edit`, `full-auto`), 9 repo tools, session resume, and 3-tier context compaction.
+- **`mako-core/` (Shared Rust Core):** Unified guardrails, macOS Seatbelt sandbox, cache-friendly epoch compaction, audit log, and shared HTTP/2 keep-alive connection pool powering both IDE and CLI.
+- **`mako-ide/` (Desktop IDE):** Monaco editor (70+ languages + built-in LSP), native PTY terminal, built-in Rust git + diff graph, image/HEIC/PDF previews, voice input, and an autonomous agent sidebar (`Semi-Auto` guarded sandbox or `Ask Each`).
+- **`mako-cli/` (Terminal Agent):** Pure Rust binary sharing `mako-core` guardrails, repo symbol index, parallel read-only tool calls, session resume, and epoch context compaction.
 
 <details>
 <summary><strong>CLI Usage, Build &amp; FAQ</strong></summary>
