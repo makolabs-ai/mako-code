@@ -1,3 +1,20 @@
+# [1.78.0](https://github.com/makolabs-ai/mako-code/compare/v1.77.2...v1.78.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* **watcher:** ignore venv/site-packages and only auto-open explicit agent file edits ([7e57272](https://github.com/makolabs-ai/mako-code/commit/7e57272c3aa8802e4c7adb102ee9c6cf82275460))
+
+
+### Features
+
+* **ide:** persistent compaction replay, RAM archive, PDF viewer, accurate billing, task list cleanup ([70fbf0b](https://github.com/makolabs-ai/mako-code/commit/70fbf0b00627d19a953b7085660abc92fe6a547b))
+
+
+### Performance Improvements
+
+* **harness:** pool HTTP/2 keep-alive clients, auto-build cached symbol index with signatures, and parallelize mixed read/explore tool batches ([cc58f4c](https://github.com/makolabs-ai/mako-code/commit/cc58f4c07dcaf9a5ef0043579369ff2f5f15a2ff))
+
 ## [1.77.2](https://github.com/makolabs-ai/mako-code/compare/v1.77.1...v1.77.2) (2026-12-22)
 
 
