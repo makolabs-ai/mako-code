@@ -41,6 +41,7 @@ export function getLanguageFromExtension(ext: string | null): string {
     r: "r",
     dart: "dart",
     zig: "zig",
+    mako: "mako",
   };
   return map[ext.toLowerCase()] || "plaintext";
 }
@@ -66,6 +67,7 @@ export function getFileIcon(ext: string | null, isDir: boolean): string {
     yml: "config",
     lock: "lock",
     gitignore: "git",
+    mako: "mako",
   };
   return iconMap[ext.toLowerCase()] || "file";
 }

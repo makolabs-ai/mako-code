@@ -29,7 +29,137 @@ self.MonacoEnvironment = {
   },
 };
 
+let makoRegistered = false;
+
+function registerMakoLanguage() {
+  if (makoRegistered) return;
+  makoRegistered = true;
+
+  monaco.languages.register({
+    id: "mako",
+    extensions: [".mako"],
+    aliases: ["Mako", "mako"],
+  });
+
+  monaco.languages.setLanguageConfiguration("mako", {
+    comments: {
+      lineComment: "//",
+    },
+    brackets: [
+      ["[", "]"],
+      ["(", ")"],
+    ],
+    autoClosingPairs: [
+      { open: "[", close: "]" },
+      { open: '"', close: '"', notIn: ["string"] },
+    ],
+    surroundingPairs: [
+      { open: "[", close: "]" },
+      { open: '"', close: '"' },
+    ],
+    indentationRules: {
+      increaseIndentPattern:
+        /^\s*(?:(?:export\s+)?(?:gpu\s+)?task|record|table|effect|test|bench|if|else|while|(?:parallel\s+)?each)\b.*:\s*(?:\/\/.*)?$/,
+      decreaseIndentPattern: /^\s*(?:else)\b/,
+    },
+  });
+
+  monaco.languages.setMonarchTokensProvider("mako", {
+    defaultToken: "",
+    tokenPostfix: ".mako",
+    keywords: [
+      "use",
+      "record",
+      "table",
+      "effect",
+      "export",
+      "gpu",
+      "task",
+      "test",
+      "bench",
+      "iterations",
+      "as",
+      "var",
+      "of",
+      "if",
+      "else",
+      "while",
+      "parallel",
+      "each",
+      "in",
+      "then",
+      "return",
+      "fail",
+      "try",
+      "or",
+      "not",
+      "is",
+      "isnt",
+      "mod",
+      "assert",
+      "say",
+      "with",
+    ],
+    contractKeywords: ["noalloc", "takes", "needs", "fails", "gives"],
+    typeKeywords: [
+      "Int",
+      "Int32",
+      "Int8",
+      "Int4",
+      "Byte",
+      "Float",
+      "Float32",
+      "Half",
+      "BFloat16",
+      "FP8",
+      "Bool",
+      "Text",
+      "Void",
+      "Array",
+      "List",
+      "Buffer",
+    ],
+    builtinEffects: [
+      "Clock",
+      "Gpu",
+      "Metal",
+      "Tensor",
+      "Net",
+      "Str",
+      "Arena",
+      "Mmio",
+      "Cluster",
+    ],
+    booleans: ["true", "false"],
+    tokenizer: {
+      root: [
+        [/\/\/.*$/, "comment"],
+        [/"([^"\\]|\\.)*"/, "string"],
+        [/\b\d+\.\d+\b/, "number.float"],
+        [/\b\d+\b/, "number"],
+        [
+          /[A-Za-z_][A-Za-z0-9_]*/,
+          {
+            cases: {
+              "@contractKeywords": "annotation",
+              "@keywords": "keyword",
+              "@typeKeywords": "type",
+              "@builtinEffects": "type.identifier",
+              "@booleans": "constant.language",
+              "@default": "identifier",
+            },
+          },
+        ],
+        [/[&+\-*/<>:,=.]/, "operator"],
+        [/[\[\]]/, "@brackets"],
+      ],
+    },
+  });
+}
+
 export function configureMonaco() {
+  registerMakoLanguage();
+
   // Additional Monaco configuration can go here
   monaco.languages.typescript.typescriptDefaults.setDiagnosticsOptions({
     noSemanticValidation: false,

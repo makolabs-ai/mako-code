@@ -31,6 +31,7 @@ const EXT_TO_LANGUAGE: Record<string, string> = {
   less: "less",
   html: "html",
   json: "json",
+  mako: "mako",
 };
 
 export function languageForFile(filePath: string): string | null {

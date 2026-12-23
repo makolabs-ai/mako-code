@@ -21,20 +21,76 @@ pub struct LspState {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/// Detect which language server binary to use for a given language ID.
-fn server_command(language: &str) -> Option<(&'static str, Vec<&'static str>)> {
-    match language {
-        "typescript" | "javascript" | "typescriptreact" | "javascriptreact" => {
-            Some(("typescript-language-server", vec!["--stdio"]))
-        }
-        "rust" => Some(("rust-analyzer", vec![])),
-        "python" => Some(("pylsp", vec![])),
-        "go" => Some(("gopls", vec!["serve"])),
-        "css" | "scss" | "less" => Some(("vscode-css-language-server", vec!["--stdio"])),
-        "html" => Some(("vscode-html-language-server", vec!["--stdio"])),
-        "json" => Some(("vscode-json-language-server", vec!["--stdio"])),
-        _ => None,
+/// Resolved server invocation: `(binary, args, optional_pythonpath)`.
+struct ServerSpec {
+    bin: String,
+    args: Vec<String>,
+    pythonpath: Option<String>,
+}
+
+/// Resolve the Mako language server binary (`mako-lsp` on PATH, or `python3 -m compiler.lsp_server`).
+fn resolve_mako_server(workspace_root: &str) -> Option<ServerSpec> {
+    if server_available("mako-lsp") {
+        return Some(ServerSpec {
+            bin: "mako-lsp".to_string(),
+            args: vec![],
+            pythonpath: None,
+        });
     }
+
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if !workspace_root.is_empty() {
+        candidates.push(std::path::PathBuf::from(workspace_root));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(std::path::PathBuf::from(home).join("makolabs-ai").join("mako-lang"));
+    }
+
+    if server_available("python3") {
+        for dir in candidates {
+            if dir.join("compiler").join("lsp_server.py").is_file() {
+                return Some(ServerSpec {
+                    bin: "python3".to_string(),
+                    args: vec!["-m".to_string(), "compiler.lsp_server".to_string()],
+                    pythonpath: Some(dir.to_string_lossy().to_string()),
+                });
+            }
+        }
+    }
+
+    if server_available("mako") {
+        return Some(ServerSpec {
+            bin: "mako".to_string(),
+            args: vec!["lsp".to_string()],
+            pythonpath: None,
+        });
+    }
+
+    None
+}
+
+/// Detect which language server binary to use for a given language ID.
+fn server_command(language: &str, workspace_root: &str) -> Option<ServerSpec> {
+    if language == "mako" {
+        return resolve_mako_server(workspace_root);
+    }
+    let (bin, args): (&str, Vec<&str>) = match language {
+        "typescript" | "javascript" | "typescriptreact" | "javascriptreact" => {
+            ("typescript-language-server", vec!["--stdio"])
+        }
+        "rust" => ("rust-analyzer", vec![]),
+        "python" => ("pylsp", vec![]),
+        "go" => ("gopls", vec!["serve"]),
+        "css" | "scss" | "less" => ("vscode-css-language-server", vec!["--stdio"]),
+        "html" => ("vscode-html-language-server", vec!["--stdio"]),
+        "json" => ("vscode-json-language-server", vec!["--stdio"]),
+        _ => return None,
+    };
+    Some(ServerSpec {
+        bin: bin.to_string(),
+        args: args.into_iter().map(|s| s.to_string()).collect(),
+        pythonpath: None,
+    })
 }
 
 /// Check whether a language server binary is available on PATH.
@@ -113,23 +169,27 @@ pub async fn lsp_start(
         return Ok("already_running".to_string());
     }
 
-    let (bin, args) = server_command(&language)
+    let spec = server_command(&language, &workspace_root)
         .ok_or_else(|| format!("No language server configured for '{}'", language))?;
 
-    if !server_available(bin) {
+    if !server_available(&spec.bin) {
         return Err(format!(
             "Language server '{}' not found. Install it to enable LSP for {}.",
-            bin, language
+            spec.bin, language
         ));
     }
 
-    let mut child = Command::new(bin)
-        .args(&args)
+    let mut cmd = Command::new(&spec.bin);
+    cmd.args(&spec.args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(pp) = &spec.pythonpath {
+        cmd.env("PYTHONPATH", pp);
+    }
+    let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to spawn '{}': {}", bin, e))?;
+        .map_err(|e| format!("Failed to spawn '{}': {}", spec.bin, e))?;
 
     let stdout = child.stdout.take().unwrap();
     let stdin = child.stdin.take().unwrap();
@@ -250,5 +310,6 @@ pub async fn lsp_check_servers() -> Result<HashMap<String, bool>, String> {
     for (lang, bin) in servers {
         result.insert(lang.to_string(), server_available(bin));
     }
+    result.insert("mako".to_string(), resolve_mako_server("").is_some());
     Ok(result)
 }
