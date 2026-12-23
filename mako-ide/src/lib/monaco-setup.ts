@@ -59,7 +59,7 @@ function registerMakoLanguage() {
     ],
     indentationRules: {
       increaseIndentPattern:
-        /^\s*(?:(?:export\s+)?(?:gpu\s+)?task|record|table|effect|test|bench|if|else|while|(?:parallel\s+)?each)\b.*:\s*(?:\/\/.*)?$/,
+        /^\s*(?:(?:export\s+)?(?:gpu\s+)?task|record|choice|table|effect|test|bench|if|else|match|select|while|(?:parallel\s+)?each)\b.*:\s*(?:\/\/.*)?$/,
       decreaseIndentPattern: /^\s*(?:else)\b/,
     },
   });
@@ -70,6 +70,9 @@ function registerMakoLanguage() {
     keywords: [
       "use",
       "record",
+      "choice",
+      "const",
+      "comptime",
       "table",
       "effect",
       "export",
@@ -83,6 +86,10 @@ function registerMakoLanguage() {
       "of",
       "if",
       "else",
+      "match",
+      "defer",
+      "spawn",
+      "select",
       "while",
       "parallel",
       "each",
@@ -100,7 +107,7 @@ function registerMakoLanguage() {
       "say",
       "with",
     ],
-    contractKeywords: ["noalloc", "takes", "needs", "fails", "gives"],
+    contractKeywords: ["noalloc", "takes", "needs", "fails", "gives", "requires", "ensures"],
     typeKeywords: [
       "Int",
       "Int32",
@@ -116,8 +123,11 @@ function registerMakoLanguage() {
       "Text",
       "Void",
       "Array",
+      "Slice",
       "List",
       "Buffer",
+      "Channel",
+      "Type",
     ],
     builtinEffects: [
       "Clock",
@@ -129,6 +139,7 @@ function registerMakoLanguage() {
       "Arena",
       "Mmio",
       "Cluster",
+      "Async",
     ],
     booleans: ["true", "false"],
     tokenizer: {
