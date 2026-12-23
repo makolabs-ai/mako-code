@@ -42,7 +42,12 @@ const ToolCallCard: Component<{
     if (!tc) return "";
     const args = tc.arguments;
     switch (props.message.toolName) {
-      case "run_command": return (args.command as string) || "";
+      case "run_command": {
+        const raw = ((args.command as string) || "").trim();
+        // Visually strip redundant leading `cd "..." && ` so the actual action is visible first
+        const stripped = raw.replace(/^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*/, "");
+        return stripped || raw;
+      }
       case "read_file": {
         const p = (args.path as string) || "";
         // Show just the filename, not full path
@@ -126,16 +131,16 @@ const ToolCallCard: Component<{
     return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
   };
 
-  // Result preview for the collapsed state — clean unwrapped first line or live tail
+  // Result preview for the collapsed state — up to 2 clean tail lines while running
   const resultPreview = () => {
     const tc = toolCall();
     if (!tc) return "";
     if (tc.status === "running") {
       const live = (tc.liveOutput || "").trim();
-      if (!live) return "Running… click to watch live output";
-      const lines = live.split("\n").filter((l) => l.trim().length > 0);
-      const tail = lines[lines.length - 1] || "";
-      return tail.length > 90 ? tail.slice(0, 87) + "…" : tail;
+      if (!live) return "Running… click to inspect command & live output";
+      const lines = live.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim().length > 0);
+      const tailLines = lines.slice(-2).map((l) => (l.length > 130 ? l.slice(0, 127) + "…" : l));
+      return tailLines.join("\n");
     }
     if (tc.status !== "done" && tc.status !== "error") return "";
     const parsed = parsedResult();
@@ -144,42 +149,45 @@ const ToolCallCard: Component<{
     if (parsed.isError) {
       const prefix = parsed.errorCode ? `${parsed.errorCode}: ` : "";
       const first = text.split("\n")[0] || text;
-      return `${prefix}${first}`.slice(0, 90);
+      return `${prefix}${first}`.slice(0, 130);
     }
     const firstLine = text.split("\n").find((l) => l.trim().length > 0) || "";
-    if (firstLine.length > 90) return firstLine.slice(0, 87) + "…";
+    if (firstLine.length > 130) return firstLine.slice(0, 127) + "…";
     return firstLine;
   };
 
+  const compactHeaderPx = () => Math.max(10.5, fontSize() - 3.5);
+  const compactBodyPx = () => Math.max(10, fontSize() - 4);
+
   return (
     <div
-      class="rounded-lg overflow-hidden my-1"
+      class="rounded-md overflow-hidden my-0.5"
       style={{
         border: "1px solid var(--border-default)",
         background: "var(--bg-base)",
       }}
     >
       <button
-        class="flex flex-col w-full px-3 py-2 text-left gap-1"
+        class="flex flex-col w-full px-2.5 py-1.5 text-left gap-0.5"
         style={{
           background: "transparent",
           border: "none",
           cursor: "pointer",
           color: "var(--text-secondary)",
-          "font-size": `${fontSize() - 2}px`,
+          "font-size": `${compactHeaderPx()}px`,
           "font-family": "inherit",
         }}
         onClick={() => setExpanded(!expanded())}
       >
         {/* Row 1: status dot + chevron + tool name + key arg + spinner */}
-        <div class="flex items-center gap-2 w-full">
+        <div class="flex items-center gap-1.5 w-full">
           <span
             class="shrink-0 rounded-full"
-            style={{ width: "6px", height: "6px", background: statusColor() }}
+            style={{ width: "5px", height: "5px", background: statusColor() }}
           />
           <svg
-            width="12" height="12" viewBox="0 0 24 24" fill="none"
-            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+            width="10" height="10" viewBox="0 0 24 24" fill="none"
+            stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"
             style={{ transform: expanded() ? "rotate(90deg)" : "rotate(0deg)", transition: "transform 0.15s", "flex-shrink": "0" }}
           >
             <polyline points="9 18 15 12 9 6" />
@@ -195,16 +203,20 @@ const ToolCallCard: Component<{
               props.message.toolName === "find_file"
             }
           >
-            <FileIcon name={toolSummary()} size={13} />
+            <FileIcon name={toolSummary()} size={12} />
           </Show>
           <Show when={toolSummary()}>
             <span
               class="truncate font-mono flex-1"
               style={{
                 color: props.message.toolName === "run_command" ? "var(--accent-yellow)" : "var(--text-muted)",
-                "font-size": "0.9em",
+                "font-size": "0.95em",
               }}
-              title={toolSummary()}
+              title={
+                props.message.toolName === "run_command"
+                  ? ((toolCall()?.arguments?.command as string) || toolSummary())
+                  : toolSummary()
+              }
             >
               {toolSummary()}
             </span>
@@ -267,16 +279,19 @@ const ToolCallCard: Component<{
           </Show>
         </div>
 
-        {/* Row 2: clean unwrapped preview (while running or done, when collapsed) */}
+        {/* Row 2: clean unwrapped preview (up to 2 tail lines while running) */}
         <Show when={!expanded() && resultPreview()}>
           <div
-            class="truncate"
             style={{
-              "padding-left": "20px",
-              "font-size": `${fontSize() - 3}px`,
+              "padding-left": "16px",
+              "font-size": `${compactBodyPx()}px`,
+              "line-height": "1.35",
               "font-family": "var(--font-mono, monospace)",
               color: parsedResult().isError ? "var(--accent-red)" : "var(--text-muted)",
-              opacity: parsedResult().isError ? "0.95" : "0.78",
+              opacity: parsedResult().isError ? "0.95" : "0.8",
+              "white-space": "pre-wrap",
+              "overflow": "hidden",
+              "text-overflow": "ellipsis",
             }}
           >
             {resultPreview()}
@@ -376,10 +391,11 @@ const ToolCallCard: Component<{
 
       <Show when={expanded()}>
         <div
-          class="px-3 pb-2"
+          class="px-2.5 pb-2"
           style={{
             "border-top": "1px solid var(--border-muted)",
-            "font-size": `${fontSize() - 3}px`,
+            "font-size": `${compactBodyPx()}px`,
+            "line-height": "1.38",
             "font-family": "var(--font-mono, monospace)",
           }}
         >
@@ -387,7 +403,7 @@ const ToolCallCard: Component<{
             <div class="py-1.5 group" style={{ color: "var(--text-secondary)", position: "relative" }}>
               {/* Render arguments as clean key-value pairs */}
               <ArgumentsDisplay args={toolCall()!.arguments ?? {}} toolName={props.message.toolName ?? ""} />
-              <CopyButton text={JSON.stringify(toolCall()!.arguments ?? {}, null, 2)} />
+              <CopyButton text={props.message.toolName === "run_command" && typeof toolCall()!.arguments?.command === "string" ? (toolCall()!.arguments.command as string) : JSON.stringify(toolCall()!.arguments ?? {}, null, 2)} />
             </div>
           </Show>
           {/* Live in-progress output while command/tool is running */}
@@ -396,24 +412,32 @@ const ToolCallCard: Component<{
               class="py-1.5 mt-1"
               style={{
                 "border-top": "1px solid var(--border-muted)",
-                "max-height": "220px",
+                "max-height": "280px",
                 "overflow-y": "auto",
               }}
             >
               <div class="flex items-center justify-between mb-1">
-                <span class="text-[10px] uppercase tracking-wider" style={{ color: "var(--accent-yellow)" }}>
+                <span class="text-[9.5px] uppercase tracking-wider font-semibold" style={{ color: "var(--accent-yellow)" }}>
                   Live Output {elapsedLabel() ? `· ${elapsedLabel()}` : ""}
                 </span>
                 <button
-                  class="text-[10px] underline"
+                  class="text-[9.5px] underline"
                   style={{ background: "none", border: "none", color: "var(--accent-primary)", cursor: "pointer" }}
                   onClick={() => openDebugForTool(toolCall()?.id)}
                 >
                   Open in Debug →
                 </button>
               </div>
-              <pre class="whitespace-pre-wrap break-all m-0" style={{ color: "var(--text-secondary)" }}>
-                {toolCall()?.liveOutput || "Running… waiting for output"}
+              <pre
+                class="whitespace-pre-wrap break-words m-0 px-2 py-1.5 rounded"
+                style={{
+                  color: "var(--text-primary)",
+                  background: "var(--bg-surface)",
+                  border: "1px solid var(--border-muted)",
+                  "line-height": "1.38",
+                }}
+              >
+                {toolCall()?.liveOutput || "Running… waiting for stdout/stderr"}
               </pre>
             </div>
           </Show>
@@ -424,7 +448,7 @@ const ToolCallCard: Component<{
               style={{
                 color: parsedResult().isError ? "var(--accent-red)" : "var(--text-secondary)",
                 "border-top": "1px solid var(--border-muted)",
-                "max-height": "300px",
+                "max-height": "320px",
                 "overflow-y": "auto",
                 position: "relative",
               }}

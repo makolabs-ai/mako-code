@@ -37,9 +37,17 @@ pub(super) async fn send_llm_request_with_retry(
             Ok(resp) => {
                 let code = resp.status().as_u16();
                 if matches!(code, 429 | 502 | 503 | 529) && attempt < delays_ms.len() {
+                    // Honor server `Retry-After` seconds header (clamped 1..=30s)
+                    // so OpenRouter admission-control 429s auto-recover cleanly.
+                    let retry_after_ms = resp
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                        .map(|secs| secs.clamp(1, 30) * 1000);
                     // Drain body so hyper returns the warm TCP/TLS socket to the pool
                     let _ = resp.bytes().await;
-                    let wait = delays_ms[attempt];
+                    let wait = retry_after_ms.unwrap_or(delays_ms[attempt]);
                     attempt += 1;
                     let _ = app.emit_to(
                         label,

@@ -112,6 +112,8 @@ pub fn build_std_shell_command(
     if Path::new(workspace_dir).is_dir() {
         cmd.current_dir(workspace_dir);
     }
+    // Force unbuffered Python stdout/stderr so live output streams immediately
+    cmd.env("PYTHONUNBUFFERED", "1");
     crate::guardrails::scrub_secret_env_std(&mut cmd);
     cmd
 }
@@ -148,6 +150,8 @@ pub fn build_tokio_shell_command(
     if Path::new(workspace_dir).is_dir() {
         cmd.current_dir(workspace_dir);
     }
+    // Force unbuffered Python stdout/stderr so live output streams immediately
+    cmd.env("PYTHONUNBUFFERED", "1");
     crate::guardrails::scrub_secret_env_tokio(&mut cmd);
     cmd
 }

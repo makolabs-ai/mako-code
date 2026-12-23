@@ -126,17 +126,49 @@ const ArgumentsDisplay: Component<{ args: Record<string, unknown>; toolName: str
   };
 
   return (
-    <div style={{ display: "flex", "flex-direction": "column", gap: "4px", "padding-right": "28px" }}>
+    <div style={{ display: "flex", "flex-direction": "column", gap: "4px", "padding-right": "24px" }}>
       <For each={Object.entries(props.args)}>
         {([key, value]) => {
           const displayValue = formatValue(value);
-          const isLong = displayValue.length > 100;
-          const truncatedValue = isLong ? displayValue.slice(0, 97) + "…" : displayValue;
+          const isCommand = key === "command";
+          const isLong = displayValue.length > 120;
+          const truncatedValue = isLong ? displayValue.slice(0, 117) + "…" : displayValue;
           const isMultiline = typeof value === "string" && value.includes("\n");
-          
+
+          // Render `command` in full inside a compact terminal block so long scripts are never cut off at 97 chars
+          if (isCommand) {
+            return (
+              <div style={{ display: "flex", "flex-direction": "column", gap: "3px" }}>
+                <div style={{ display: "flex", "align-items": "center", gap: "5px" }}>
+                  <span style={{ color: "var(--accent-yellow)", "font-size": "0.85em" }}>$</span>
+                  <span style={{ color: "var(--text-muted)", "font-weight": "600", "font-size": "0.9em", "text-transform": "uppercase", "letter-spacing": "0.04em" }}>
+                    command
+                  </span>
+                </div>
+                <pre
+                  style={{
+                    margin: "0",
+                    padding: "6px 8px",
+                    background: "var(--bg-surface)",
+                    "border-radius": "5px",
+                    border: "1px solid var(--border-muted)",
+                    color: "var(--accent-yellow)",
+                    "white-space": "pre-wrap",
+                    "word-break": "break-word",
+                    "max-height": "180px",
+                    overflow: "auto",
+                    "line-height": "1.38",
+                  }}
+                >
+                  {displayValue}
+                </pre>
+              </div>
+            );
+          }
+
           return (
             <div style={{ display: "flex", "flex-direction": "column", gap: "2px" }}>
-              <div style={{ display: "flex", "align-items": "flex-start", gap: "8px" }}>
+              <div style={{ display: "flex", "align-items": "flex-start", gap: "6px" }}>
                 <span style={{ color: "var(--text-muted)", "font-size": "0.85em" }}>
                   {getArgIcon(key)}
                 </span>
@@ -145,8 +177,8 @@ const ArgumentsDisplay: Component<{ args: Record<string, unknown>; toolName: str
                 </span>
                 <span
                   style={{
-                    color: key === "command" ? "var(--accent-yellow)" : "var(--text-primary)",
-                    "word-break": "break-all",
+                    color: "var(--text-primary)",
+                    "word-break": "break-word",
                     "white-space": isMultiline ? "pre-wrap" : "normal",
                   }}
                   title={isLong ? displayValue : undefined}
@@ -154,20 +186,19 @@ const ArgumentsDisplay: Component<{ args: Record<string, unknown>; toolName: str
                   {truncatedValue}
                 </span>
               </div>
-              {/* Show full value for long content/edit strings on click */}
               <Show when={isLong && (key === "old_string" || key === "new_string" || key === "content")}>
                 <div
                   style={{
-                    "margin-left": "24px",
-                    "padding": "6px 8px",
-                    "background": "var(--bg-surface)",
+                    "margin-left": "18px",
+                    padding: "5px 7px",
+                    background: "var(--bg-surface)",
                     "border-radius": "4px",
                     border: "1px solid var(--border-muted)",
                     "white-space": "pre-wrap",
-                    "word-break": "break-all",
-                    "max-height": "120px",
+                    "word-break": "break-word",
+                    "max-height": "140px",
                     overflow: "auto",
-                    "font-size": "0.9em",
+                    "line-height": "1.38",
                   }}
                 >
                   {displayValue}

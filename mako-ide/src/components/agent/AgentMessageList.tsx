@@ -122,7 +122,7 @@ export const AgentMessageList: Component<AgentMessageListProps> = (props) => {
                       }}
                     >
                       <button
-                        class="w-full flex items-center gap-2 px-3 py-1.5 text-left font-mono text-[11px]"
+                        class="w-full flex items-center gap-1.5 px-2.5 py-1 text-left font-mono text-[10.5px]"
                         style={{
                           background: "transparent",
                           border: "none",
