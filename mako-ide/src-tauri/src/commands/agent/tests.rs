@@ -316,3 +316,75 @@ use std::collections::HashMap;
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    #[test]
+    fn partition_parallel_runs_handles_mixed_todo_read_explore_and_writes() {
+        use super::llm::{is_parallel_readonly_tool, partition_parallel_runs};
+        assert!(is_parallel_readonly_tool("read_file"));
+        assert!(is_parallel_readonly_tool("delegate_explore"));
+        assert!(!is_parallel_readonly_tool("todo_write"));
+        assert!(!is_parallel_readonly_tool("edit_file"));
+        assert!(!is_parallel_readonly_tool("run_command"));
+
+        // [todo_write, read_file, read_file, edit_file, delegate_explore, delegate_explore, read_file]
+        let flags = [false, true, true, false, true, true, true];
+        let runs = partition_parallel_runs(&flags);
+        assert_eq!(
+            runs,
+            vec![
+                (0, 1, false),
+                (1, 3, true),
+                (3, 4, false),
+                (4, 7, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn truncate_command_output_keeps_head_and_tail_errors() {
+        let mut big = String::from("HEADER_START\n");
+        big.push_str(&"x".repeat(25_000));
+        big.push_str("\nFINAL_TEST_FAILURE: assertion failed at line 99");
+        let out = truncate_command_output(&big);
+        assert!(out.contains("HEADER_START"));
+        assert!(out.contains("FINAL_TEST_FAILURE: assertion failed at line 99"));
+        assert!(out.len() < big.len());
+    }
+
+    #[test]
+    fn find_symbol_auto_builds_and_includes_signature_for_rust_and_mako() {
+        let tmp = std::env::temp_dir().join(format!("mako_sym_test_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(
+            tmp.join("engine.rs"),
+            "pub async fn run_fast_pipeline(x: usize) -> bool {\n    true\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.join("kernel.mako"),
+            "gpu task fused_softmax\n    takes x\n",
+        )
+        .unwrap();
+        let ws = tmp.to_string_lossy().to_string();
+
+        let rs_hits = crate::commands::indexer::index_find_symbol(
+            ws.clone(),
+            "run_fast_pipeline".to_string(),
+            Some(5),
+        )
+        .expect("auto-build find_symbol should succeed without prior manual build");
+        assert!(!rs_hits.is_empty());
+        assert_eq!(rs_hits[0].symbol.name, "run_fast_pipeline");
+        assert!(rs_hits[0].symbol.signature.contains("pub async fn run_fast_pipeline"));
+
+        let mako_hits = crate::commands::indexer::index_find_symbol(
+            ws.clone(),
+            "fused_softmax".to_string(),
+            Some(5),
+        )
+        .expect("mako symbol lookup should hit in-memory cache");
+        assert!(!mako_hits.is_empty());
+        assert_eq!(mako_hits[0].symbol.language, "mako");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+

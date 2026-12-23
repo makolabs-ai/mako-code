@@ -4,6 +4,18 @@ use crate::tools::{parse_api_tool_calls, ApiToolCall};
 use crate::ui;
 use anyhow::Result;
 use std::io::{BufRead, BufReader};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+fn shared_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .max_idle_connections_per_host(8)
+            .timeout_connect(Duration::from_secs(15))
+            .build()
+    })
+}
 
 /// Token usage from a single API call
 #[derive(Debug, Clone, Default)]
@@ -182,7 +194,8 @@ fn api_chat_with_tools(
         body["tools"] = tools.clone();
     }
 
-    let mut req = ureq::post(&url)
+    let mut req = shared_agent()
+        .post(&url)
         .set("Content-Type", "application/json")
         .set("HTTP-Referer", "https://makolabs.org")
         .set("X-Title", "Mako CLI");
@@ -266,7 +279,8 @@ fn api_chat_stream(
         body["tools"] = tools.clone();
     }
 
-    let mut req = ureq::post(&url)
+    let mut req = shared_agent()
+        .post(&url)
         .set("Content-Type", "application/json")
         .set("HTTP-Referer", "https://makolabs.org")
         .set("X-Title", "Mako CLI");

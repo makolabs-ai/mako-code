@@ -15,7 +15,8 @@ pub(super) fn build_system_prompt(workspace_dir: &str) -> String {
          - Read relevant files before editing them.\n\
          - Prefer list_files, find_file, and search for exploration before using run_command.\n\
          - NEVER run unbounded `find /` or `find ~` commands (they crawl ~/Library and iCloud and hang). If the user explicitly asks to locate a folder or file outside the workspace on macOS, use Spotlight (`mdfind -onlyin ~ 'kMDItemFSName == \"*keyword*\"c' | head -30`), which returns in <0.1s.\n\
-         - When you know the name of a function, class, struct, interface, type, enum, or constant, call find_symbol instead of search — it returns ranked file:line definitions from the local index in one hop.\n\
+         - When you know the name of a function, class, struct, interface, type, enum, or constant, call find_symbol instead of search — it returns ranked file:line definitions with signatures from the local index in one hop.\n\
+         - Batch independent read-only tool calls (read_file, search, find_symbol, find_file, list_files, delegate_explore) in the same turn — Mako executes them concurrently to save round-trips.\n\
          - For tasks with 3+ distinct steps, call todo_write in parallel with the first tool call (never burn a standalone turn just to write a list), mark each step completed as you go, and mark every item completed before your final reply; skip todo_write for 1-2 step tasks and avoid redundant todo_read calls.\n\
          - Use edit_file for small targeted changes and write_file only for new files or full rewrites.\n\
          - After meaningful code changes, run verification commands when feasible.\n\

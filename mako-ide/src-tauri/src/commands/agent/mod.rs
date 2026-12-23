@@ -390,7 +390,7 @@ pub async fn mako_init_project(
 
     let raw_tools = tool_definitions();
     let tools = if provider == "openai" { raw_tools } else { strip_openai_fields(raw_tools) };
-    let client = reqwest::Client::new();
+    let client = mako_core::http::shared_http_client();
     let (cancel_tx, mut cancel_rx) = tokio::sync::oneshot::channel::<()>();
     let session_id = uuid::Uuid::new_v4().to_string();
 

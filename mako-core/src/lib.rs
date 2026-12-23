@@ -7,4 +7,6 @@
 pub mod audit;
 pub mod compaction;
 pub mod guardrails;
+#[cfg(feature = "async-runtime")]
+pub mod http;
 pub mod sandbox;

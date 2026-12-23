@@ -37,7 +37,7 @@ pub(super) async fn run_agent_loop(
 
     let raw_tools = filter_tools_for_mode(tool_definitions(), mode);
     let tools = if provider == "openai" { raw_tools } else { strip_openai_fields(raw_tools) };
-    let client = reqwest::Client::new();
+    let client = mako_core::http::shared_http_client();
     let max_turns = 200; // Safety limit — compaction handles context
     let mut doom_tracker = DoomLoopTracker::new();
     let mut overflow_retries: u8 = 0;
@@ -452,111 +452,97 @@ pub(super) async fn run_agent_loop(
         }
         conversation.push(assistant_msg);
 
-        // ── Parallel read-only tool execution ────────────────────────────────
-        // Read-only tools (read_file, search, list_files, find_file) are safe to
-        // run concurrently — they never mutate files or state. When the LLM emits
-        // a batch of such calls we run them in parallel then collect results in
-        // original order. Write/run tools still execute sequentially to avoid
-        // race conditions and to preserve the cancel/approval flow.
-        const READONLY_TOOLS: &[&str] = &["read_file", "search", "list_files", "find_file", "find_symbol", "todo_read"];
+        // Partition into contiguous parallel runs (2+ read-only / delegate_explore
+        // calls anywhere in the turn, even after `todo_write` or `edit_file`) and
+        // sequential single calls, preserving exact original ordering.
+        let prepared = prepare_tool_calls(&sorted_tool_calls);
+        let parallel_flags: Vec<bool> = prepared
+            .iter()
+            .map(|c| {
+                c.args.as_ref().map(|a| validate_tool_args(&c.name, a).is_ok()).unwrap_or(false)
+                    && is_parallel_readonly_tool(&c.name)
+            })
+            .collect();
 
-        // Pre-parse and validate all args first so we can handle errors uniformly.
-        // Produces Vec<(idx, id, name, args_str, parsed_args_or_err)>
-        struct PreparedCall {
-            id: String,
-            name: String,
-            args_str: String,
-            args: Result<serde_json::Value, String>,
-        }
-
-        let mut prepared: Vec<PreparedCall> = Vec::new();
-        for (_, (id, name, args_str)) in &sorted_tool_calls {
-            let args = match serde_json::from_str::<serde_json::Value>(args_str) {
-                Ok(v) => Ok(v),
-                Err(_) => {
-                    let repaired = repair_json(args_str);
-                    match serde_json::from_str::<serde_json::Value>(&repaired) {
-                        Ok(v) => {
-                            log::info!("Repaired malformed JSON for tool '{}'", name);
-                            Ok(v)
-                        }
-                        Err(e) => Err(format!(
-                            "Failed to parse tool arguments for '{}': {}",
-                            name, e
-                        )),
+        for (run_start, run_end, run_in_parallel) in partition_parallel_runs(&parallel_flags) {
+            if run_in_parallel {
+                if cancel_rx.try_recv().is_ok() {
+                    if is_active_window_session(label, session_id) {
+                        let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
+                        let _ = app.emit_to(label, "agent_stream", "[DONE]");
                     }
+                    return Ok(());
                 }
-            };
-            prepared.push(PreparedCall {
-                id: id.clone(),
-                name: name.clone(),
-                args_str: args_str.clone(),
-                args,
-            });
-        }
-
-        // Partition into read-only batches (can run in parallel) and the rest
-        // (must run sequentially, preserving original ordering).
-        // We collect all readonly calls that don't have parse errors, emit their
-        // tool_call events, run them concurrently, then emit results.
-        // Sequential calls are processed in their original position so ordering
-        // relative to each other is maintained.
-        //
-        // Strategy: find a contiguous run of readonly tools at the front, run
-        // them in parallel, then fall through to sequential for the rest.
-        // This is safe because LLMs almost always put reads first, then writes.
-        let readonly_count = prepared.iter().take_while(|c| {
-            c.args.as_ref().map(|a| validate_tool_args(&c.name, a).is_ok()).unwrap_or(false)
-                && READONLY_TOOLS.contains(&c.name.as_str())
-                && c.name != "submit"
-        }).count();
-
-        // Run the leading read-only batch in parallel
-        if readonly_count > 1 {
-            let _ = app.emit_to(label, "agent_status", "Reading files...");
-            let batch = &prepared[..readonly_count];
-
-            // Emit all tool_call events upfront so UI shows them as running
-            for call in batch {
+                let batch = &prepared[run_start..run_end];
+                let has_explore = batch.iter().any(|c| c.name == "delegate_explore");
                 let _ = app.emit_to(
                     label,
-                    "agent_tool_call",
-                    json!({ "id": call.id, "name": call.name, "arguments": call.args_str }),
+                    "agent_status",
+                    if has_explore { "Exploring codebase in parallel..." } else { "Reading files..." },
                 );
-            }
+                for call in batch {
+                    let _ = app.emit_to(
+                        label,
+                        "agent_tool_call",
+                        json!({ "id": call.id, "name": call.name, "arguments": call.args_str }),
+                    );
+                }
 
-            // Execute in parallel
-            let workspace_clone = workspace_dir.clone();
-            let session_id_owned = session_id.to_string();
-            let mode_for_batch = mode;
-            let results: Vec<String> = futures::future::join_all(batch.iter().map(|call| {
-                let args = call.args.as_ref().unwrap().clone();
-                let name = call.name.clone();
-                let ws = workspace_clone.clone();
-                let sid = session_id_owned.clone();
-                async move { execute_tool(&name, &args, &ws, Some(sid.as_str()), mode_for_batch).await }
-            }))
-            .await;
-
-            // Collect results, emit, and push to conversation (spill oversized outputs to disk)
-            for (call, result) in batch.iter().zip(results.into_iter()) {
-                let _ = app.emit_to(
-                    label,
-                    "agent_tool_result",
-                    json!({ "tool_call_id": call.id, "result": &result }),
-                );
-                let context_result = cap_or_spill_tool_result(&workspace_dir, &call.id, &result);
-                conversation.push(json!({
-                    "role": "tool",
-                    "tool_call_id": call.id,
-                    "content": context_result,
+                let batch_fut = futures::future::join_all(batch.iter().map(|call| {
+                    let args = call.args.as_ref().unwrap().clone();
+                    let name = call.name.clone();
+                    let ws = workspace_dir.clone();
+                    let sid = session_id.to_string();
+                    let url_ref = url.clone();
+                    let key_opt = key.clone();
+                    let prov = provider.clone();
+                    let mdl = model.clone();
+                    let app_c = app.clone();
+                    let lbl = label.to_string();
+                    async move {
+                        if name == "delegate_explore" {
+                            let q = args.get("question").and_then(|v| v.as_str()).unwrap_or("");
+                            let fd = args.get("focus_dir").and_then(|v| v.as_str());
+                            run_explore_subagent(q, fd, &ws, client, &url_ref, key_opt.as_deref(), &prov, &mdl, &app_c, &lbl).await
+                        } else {
+                            execute_tool(&name, &args, &ws, Some(sid.as_str()), mode).await
+                        }
+                    }
                 }));
-            }
-        }
 
-        // Execute remaining calls sequentially (also handles readonly_count == 1)
-        let sequential_start = if readonly_count > 1 { readonly_count } else { 0 };
-        for call in &prepared[sequential_start..] {
+                let results: Vec<String> = tokio::select! {
+                    res = batch_fut => res,
+                    _ = async {
+                        loop {
+                            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                            if cancel_rx.try_recv().is_ok() { break; }
+                        }
+                    } => {
+                        if is_active_window_session(label, session_id) {
+                            let _ = app.emit_to(label, "agent_stream", "\n*[Stopped by user]*\n");
+                            let _ = app.emit_to(label, "agent_stream", "[DONE]");
+                        }
+                        return Ok(());
+                    }
+                };
+
+                for (call, result) in batch.iter().zip(results.into_iter()) {
+                    let _ = app.emit_to(
+                        label,
+                        "agent_tool_result",
+                        json!({ "tool_call_id": call.id, "result": &result }),
+                    );
+                    let context_result = cap_or_spill_tool_result(&workspace_dir, &call.id, &result);
+                    conversation.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": context_result,
+                    }));
+                }
+                continue;
+            }
+
+            let call = &prepared[run_start];
             // Check cancellation before each tool execution
             if cancel_rx.try_recv().is_ok() {
                 if is_active_window_session(label, session_id) {

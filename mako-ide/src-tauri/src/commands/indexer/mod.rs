@@ -29,6 +29,42 @@ use schema::{
 static BUILD_LOCKS: std::sync::LazyLock<Arc<Mutex<std::collections::HashSet<String>>>> =
     std::sync::LazyLock::new(|| Arc::new(Mutex::new(std::collections::HashSet::new())));
 
+/// In-memory cache of loaded/built index snapshots keyed by workspace_dir so
+/// repeated `find_symbol` and `index_search` calls take <0.2ms instead of
+/// re-parsing snapshot.json from disk on every agent tool call.
+static SNAPSHOT_CACHE: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<String, Arc<IndexSnapshot>>>,
+> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+fn cache_put(workspace_dir: &str, snap: IndexSnapshot) -> Arc<IndexSnapshot> {
+    let arc = Arc::new(snap);
+    if let Ok(mut map) = SNAPSHOT_CACHE.lock() {
+        if map.len() >= 16 && !map.contains_key(workspace_dir) {
+            if let Some(victim) = map.keys().next().cloned() {
+                map.remove(&victim);
+            }
+        }
+        map.insert(workspace_dir.to_string(), Arc::clone(&arc));
+    }
+    arc
+}
+
+/// Fast path: memory cache -> on-disk cache -> automatic one-shot deterministic
+/// build so `find_symbol` succeeds on the very first turn without wasting an
+/// LLM round-trip on "index not built yet".
+fn load_or_build_snapshot(workspace_dir: &str) -> Result<Arc<IndexSnapshot>, String> {
+    if let Ok(map) = SNAPSHOT_CACHE.lock() {
+        if let Some(hit) = map.get(workspace_dir) {
+            return Ok(Arc::clone(hit));
+        }
+    }
+    if let Some(disk_snap) = store::load(workspace_dir) {
+        return Ok(cache_put(workspace_dir, disk_snap));
+    }
+    let built = build_snapshot(workspace_dir, None)?;
+    Ok(cache_put(workspace_dir, built))
+}
+
 // Walk helpers ---------------------------------------------------------------
 
 const MAX_FILE_BYTES: u64 = 512 * 1024; // skip huge files; they're rarely source
@@ -53,7 +89,7 @@ fn is_text_ext(path: &str) -> bool {
             | "rs" | "go" | "java" | "kt" | "kts" | "swift" | "cs"
             | "rb" | "php" | "cpp" | "cc" | "cxx" | "c" | "h" | "hpp"
             | "md" | "mdx" | "txt" | "yaml" | "yml" | "json" | "toml"
-            | "html" | "css" | "scss" | "sql")
+            | "html" | "css" | "scss" | "sql" | "mako")
     )
 }
 
@@ -245,7 +281,11 @@ pub async fn index_build(app: AppHandle, workspace_dir: String) -> Result<IndexS
     }
 
     match result {
-        Ok(snap) => Ok(store::status_from_snapshot(Some(&snap))),
+        Ok(snap) => {
+            let report = store::status_from_snapshot(Some(&snap));
+            let _ = cache_put(&workspace_dir, snap);
+            Ok(report)
+        }
         Err(e) => {
             let _ = app.emit(
                 "index_progress",
@@ -267,30 +307,49 @@ pub fn index_status(workspace_dir: String) -> Result<IndexStatusReport, String> 
     Ok(store::status_from_snapshot(snap.as_ref()))
 }
 
+fn is_word_boundary_match(name: &str, name_lower: &str, q_lower: &str) -> bool {
+    let Some(pos) = name_lower.find(q_lower) else {
+        return false;
+    };
+    if pos == 0 {
+        return true;
+    }
+    let prev = name.as_bytes().get(pos - 1).copied().unwrap_or(b' ');
+    let curr = name.as_bytes().get(pos).copied().unwrap_or(b' ');
+    prev == b'_' || prev == b'-' || (prev.is_ascii_lowercase() && curr.is_ascii_uppercase())
+}
+
 #[tauri::command]
 pub fn index_find_symbol(
     workspace_dir: String,
     query: String,
     limit: Option<u32>,
 ) -> Result<Vec<SymbolHit>, String> {
-    let snap = store::load(&workspace_dir).ok_or("index not built yet")?;
-    let q = query.to_lowercase();
+    let snap = load_or_build_snapshot(&workspace_dir)?;
+    let q_raw = query.trim();
+    let q = q_raw.to_lowercase();
     let max = limit.unwrap_or(20).max(1) as usize;
     let mut hits: Vec<SymbolHit> = snap
         .symbols
         .iter()
         .filter_map(|s| {
             let lower = s.name.to_lowercase();
-            let score: f64 = if lower == q {
+            let base: f64 = if s.name == q_raw {
                 100.0
+            } else if lower == q {
+                95.0
             } else if lower.starts_with(&q) {
-                60.0
+                72.0
+            } else if is_word_boundary_match(&s.name, &lower, &q) {
+                56.0
             } else if lower.contains(&q) {
                 30.0
             } else {
                 return None;
             };
-            Some(SymbolHit { symbol: s.clone(), score })
+            // Mild preference for concise exact symbols over long test helper names
+            let len_bonus = 2.0 / (1.0 + (s.name.len() as f64) * 0.05);
+            Some(SymbolHit { symbol: s.clone(), score: base + len_bonus })
         })
         .collect();
     hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
@@ -304,7 +363,7 @@ pub fn index_search(
     query: String,
     limit: Option<u32>,
 ) -> Result<Vec<SearchHit>, String> {
-    let snap = store::load(&workspace_dir).ok_or("index not built yet")?;
+    let snap = load_or_build_snapshot(&workspace_dir)?;
     let ranked = bm25::query(&snap.bm25, &query);
     let max = limit.unwrap_or(20).max(1) as usize;
     let now = now_secs();
@@ -386,5 +445,9 @@ pub fn index_touch_file(workspace_dir: String, rel_path: String) -> Result<(), S
 
     snap.bm25 = bm25::build(snap.bm25.files);
     snap.built_at = now_secs();
-    store::save(&workspace_dir, &snap)
+    let res = store::save(&workspace_dir, &snap);
+    if res.is_ok() {
+        let _ = cache_put(&workspace_dir, snap);
+    }
+    res
 }

@@ -40,6 +40,10 @@ pub struct Symbol {
     pub file: String,  // relative to workspace root
     pub line: u32,     // 1-indexed
     pub language: String,
+    /// Trimmed definition line snippet so `find_symbol` answers signature
+    /// lookups in 1 hop without needing a follow-up `read_file`.
+    #[serde(default)]
+    pub signature: String,
 }
 
 /// Aggregate per-file stats used for BM25 and recency-weighted ranking.

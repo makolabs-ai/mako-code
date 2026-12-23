@@ -39,6 +39,8 @@ pub fn detect_language(path: &str) -> &'static str {
         "cpp"
     } else if lower.ends_with(".php") {
         "php"
+    } else if lower.ends_with(".mako") {
+        "mako"
     } else {
         "unknown"
     }
@@ -73,12 +75,14 @@ pub fn extract_symbols(path: &str, content: &str) -> Vec<Symbol> {
                     if name.len() < 2 || is_reserved_word(name) {
                         continue;
                     }
+                    let sig = trim_signature(trimmed, 140);
                     out.push(Symbol {
                         name: name.to_string(),
                         kind: *kind,
                         file: path.to_string(),
                         line: (line_idx as u32) + 1,
                         language: language.to_string(),
+                        signature: sig,
                     });
                 }
             }
@@ -89,6 +93,18 @@ pub fn extract_symbols(path: &str, content: &str) -> Vec<Symbol> {
     // line (e.g. "export class Foo"). Keep the first hit.
     dedupe_by_name_file(&mut out);
     out
+}
+
+fn trim_signature(line: &str, max_bytes: usize) -> String {
+    let trimmed = line.trim();
+    if trimmed.len() <= max_bytes {
+        return trimmed.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &trimmed[..end])
 }
 
 fn dedupe_by_name_file(symbols: &mut Vec<Symbol>) {
@@ -125,6 +141,7 @@ fn patterns_for(language: &str) -> PatternSet {
         "rust" => rust_patterns(),
         "go" => go_patterns(),
         "java" | "kotlin" | "swift" | "csharp" => jvm_like_patterns(),
+        "mako" => mako_patterns(),
         _ => &[],
     }
 }
@@ -140,8 +157,8 @@ fn ts_patterns() -> PatternSet {
             (SymbolKind::Interface, re(r"(?:^|\s)(?:export\s+)?interface\s+([A-Z][\w$]*)")),
             (SymbolKind::Type, re(r"(?:^|\s)(?:export\s+)?type\s+([A-Z][\w$]*)")),
             (SymbolKind::Enum, re(r"(?:^|\s)(?:export\s+)?(?:const\s+)?enum\s+([A-Z][\w$]*)")),
-            // Arrow functions bound to a const — the most common modern pattern.
-            (SymbolKind::Function, re(r"(?:^|\s)(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\([^)]*\)\s*(?::\s*[^=]+)?=>")),
+            // Arrow functions & typed component constants (e.g. `export const Foo: Component<...> =`)
+            (SymbolKind::Function, re(r"(?:^|\s)(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*(?:async\s*)?\([^)]*\)\s*(?::\s*[^=]+)?=>")),
             // Top-level exported constants that aren't functions.
             (SymbolKind::Constant, re(r"(?:^|\s)export\s+const\s+([A-Z_][A-Z0-9_]*)\s*=")),
         ]
@@ -157,6 +174,7 @@ fn py_patterns() -> PatternSet {
         vec![
             (SymbolKind::Function, re(r"^\s*(?:async\s+)?def\s+([A-Za-z_][\w]*)")),
             (SymbolKind::Class, re(r"^\s*class\s+([A-Za-z_][\w]*)")),
+            (SymbolKind::Constant, re(r"^([A-Z][A-Z0-9_]{2,})\s*(?::[^=]+)?=")),
         ]
     });
     leak_slice(v)
@@ -205,6 +223,21 @@ fn jvm_like_patterns() -> PatternSet {
             (SymbolKind::Interface, re(r"(?:^|\s)(?:public|private|protected|internal)?\s*interface\s+([A-Z][\w]*)")),
             (SymbolKind::Enum, re(r"(?:^|\s)(?:public|private|protected|internal)?\s*enum(?:\s+class)?\s+([A-Z][\w]*)")),
             (SymbolKind::Function, re(r"^\s*(?:public|private|protected|internal)?\s*(?:static|final|override|open|suspend)?\s*(?:fun|func|void|Task|Future|[A-Za-z_]\w*(?:<[^>]+>)?)\s+([A-Za-z_][\w]*)\s*\(")),
+        ]
+    });
+    leak_slice(v)
+}
+
+// Mako systems language (.mako) -----------------------------------------------
+
+fn mako_patterns() -> PatternSet {
+    static P: OnceLock<Vec<(SymbolKind, Regex)>> = OnceLock::new();
+    let v = P.get_or_init(|| {
+        vec![
+            (SymbolKind::Function, re(r"^\s*(?:gpu\s+|pub\s+)?task\s+([A-Za-z_][\w]*)")),
+            (SymbolKind::Struct, re(r"^\s*(?:pub\s+)?(?:struct|table|record)\s+([A-Za-z_][\w]*)")),
+            (SymbolKind::Enum, re(r"^\s*(?:pub\s+)?(?:enum|choice)\s+([A-Za-z_][\w]*)")),
+            (SymbolKind::Constant, re(r"^\s*(?:pub\s+)?const\s+([A-Za-z_][\w]*)")),
         ]
     });
     leak_slice(v)

@@ -116,7 +116,7 @@ pub async fn ai_chat(
         }
     }
 
-    let client = reqwest::Client::new();
+    let client = mako_core::http::shared_http_client();
     let mut req_builder = client
         .post(&url)
         .header("Content-Type", "application/json");
@@ -248,7 +248,7 @@ pub async fn ai_complete(
         "stream": false,
     });
 
-    let client = reqwest::Client::new();
+    let client = mako_core::http::shared_http_client();
     let mut req_builder = client
         .post(&url)
         .header("Content-Type", "application/json");
@@ -297,7 +297,7 @@ pub async fn get_models(
     provider: String,
     api_key: Option<String>,
 ) -> Result<Vec<ModelInfo>, String> {
-    let client = reqwest::Client::new();
+    let client = mako_core::http::shared_http_client();
 
     match provider.as_str() {
         "ollama" => {
@@ -482,7 +482,7 @@ Respond with ONLY the commit message, nothing else."#,
         }
     }
 
-    let client = reqwest::Client::new();
+    let client = mako_core::http::shared_http_client();
     let mut req_builder = client
         .post(&url)
         .header("Content-Type", "application/json");
@@ -596,7 +596,7 @@ Only real issues. Be brief."#,
         }
     }
 
-    let client = reqwest::Client::new();
+    let client = mako_core::http::shared_http_client();
     let mut req_builder = client
         .post(&url)
         .header("Content-Type", "application/json");

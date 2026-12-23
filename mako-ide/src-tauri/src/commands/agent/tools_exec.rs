@@ -151,8 +151,7 @@ pub(super) async fn execute_run_command_live(
         result = format!("Command completed with exit code {}", status.code().unwrap_or(-1));
     }
     if result.len() > 20000 {
-        let total_bytes = result.len();
-        result = format!("{}\n\n... (truncated, {} total bytes)", truncate_utf8_head(&result, 20000), total_bytes);
+        result = truncate_command_output(&result);
     }
     tool_success(json!(result))
 }
@@ -462,26 +461,45 @@ pub(super) async fn execute_tool(
             let clif_ignore = load_mako_ignore(workspace_dir);
 
             let results = crate::commands::search::search_files(full_path.to_string_lossy().to_string(), query.to_string(), None);
+            let ws_root_str = workspace_root(workspace_dir)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| workspace_dir.to_string());
+            let ws_prefix = format!("{}/", ws_root_str.trim_end_matches('/'));
             match results {
                 Ok(items) => {
-                    let value = if items.is_empty() {
+                    let filtered: Vec<_> = items
+                        .iter()
+                        .filter(|r| {
+                            if clif_ignore.is_empty() { return true; }
+                            let file_name = std::path::Path::new(&r.file)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            !is_mako_ignored(&file_name, &r.file, &clif_ignore)
+                        })
+                        .collect();
+                    let total_matches = filtered.len();
+                    let value = if filtered.is_empty() {
                         format!("No results found for '{}'", query)
                     } else {
-                        items
+                        let mut lines: Vec<String> = filtered
                             .iter()
-                            .filter(|r| {
-                                if clif_ignore.is_empty() { return true; }
-                                // Get the filename portion for pattern matching
-                                let file_name = std::path::Path::new(&r.file)
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().to_string())
-                                    .unwrap_or_default();
-                                !is_mako_ignored(&file_name, &r.file, &clif_ignore)
-                            })
                             .take(50)
-                            .map(|r| format!("{}:{}: {}", r.file, r.line, r.content.trim()))
-                            .collect::<Vec<_>>()
-                            .join("\n")
+                            .map(|r| {
+                                let rel = r.file.strip_prefix(&ws_prefix).unwrap_or(&r.file);
+                                let trimmed = r.content.trim();
+                                let snippet = if trimmed.len() > 240 {
+                                    format!("{}…", truncate_utf8_head(trimmed, 240))
+                                } else {
+                                    trimmed.to_string()
+                                };
+                                format!("{}:{}: {}", rel, r.line, snippet)
+                            })
+                            .collect();
+                        if total_matches > 50 {
+                            lines.push(format!("... (showing 50 of {} matches — narrow query or path)", total_matches));
+                        }
+                        lines.join("\n")
                     };
                     tool_success(json!(value))
                 }
@@ -547,8 +565,7 @@ pub(super) async fn execute_tool(
                         result = format!("Command completed with exit code {}", out.status.code().unwrap_or(-1));
                     }
                     if result.len() > 20000 {
-                        let total_bytes = result.len();
-                        result = format!("{}\n\n... (truncated, {} total bytes)", truncate_utf8_head(&result, 20000), total_bytes);
+                        result = truncate_command_output(&result);
                     }
                     tool_success(json!(result))
                 }
@@ -655,22 +672,7 @@ pub(super) async fn execute_tool(
                         name
                     )))
                 }
-                Ok(list) => {
-                    let lines: Vec<String> = list
-                        .into_iter()
-                        .map(|h| {
-                            format!(
-                                "{}:{} — {} {} ({})",
-                                h.symbol.file,
-                                h.symbol.line,
-                                h.symbol.kind.as_str(),
-                                h.symbol.name,
-                                h.symbol.language
-                            )
-                        })
-                        .collect();
-                    tool_success(json!(lines.join("\n")))
-                }
+                Ok(list) => tool_success(json!(format_symbol_hits(workspace_dir, list))),
                 Err(e) => tool_error(
                     "INDEX_NOT_READY",
                     format!(

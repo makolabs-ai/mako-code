@@ -37,6 +37,8 @@ pub(super) async fn send_llm_request_with_retry(
             Ok(resp) => {
                 let code = resp.status().as_u16();
                 if matches!(code, 429 | 502 | 503 | 529) && attempt < delays_ms.len() {
+                    // Drain body so hyper returns the warm TCP/TLS socket to the pool
+                    let _ = resp.bytes().await;
                     let wait = delays_ms[attempt];
                     attempt += 1;
                     let _ = app.emit_to(
@@ -113,6 +115,7 @@ pub(super) async fn run_explore_subagent(
         json!({ "role": "system", "content": sub_system }),
         json!({ "role": "user", "content": question }),
     ];
+    let sub_session_id = format!("explore-{}", uuid::Uuid::new_v4());
 
     for step in 0..12 {
         let _ = app.emit_to(
@@ -129,7 +132,18 @@ pub(super) async fn run_explore_subagent(
             "stream": false,
         });
 
-        let resp = match send_llm_request_with_retry(client, url, key, provider, None, &body, app, label).await {
+        let resp = match send_llm_request_with_retry(
+            client,
+            url,
+            key,
+            provider,
+            Some(sub_session_id.as_str()),
+            &body,
+            app,
+            label,
+        )
+        .await
+        {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 let err = r.text().await.unwrap_or_default();
@@ -168,21 +182,36 @@ pub(super) async fn run_explore_subagent(
             "tool_calls": tool_calls,
         }));
 
-        for tc in &tool_calls {
-            let id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let name = tc.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let args_str = tc.pointer("/function/arguments").and_then(|v| v.as_str()).unwrap_or("{}");
-            let args: serde_json::Value = serde_json::from_str(args_str)
-                .or_else(|_| serde_json::from_str(&repair_json(args_str)))
-                .unwrap_or_else(|_| json!({}));
+        // Run all read-only subagent tool calls in this turn concurrently while
+        // preserving exact original order when appending `role: "tool"` replies.
+        let prepared_sub: Vec<(String, String, serde_json::Value)> = tool_calls
+            .iter()
+            .map(|tc| {
+                let id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let name = tc.pointer("/function/name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let args_str = tc.pointer("/function/arguments").and_then(|v| v.as_str()).unwrap_or("{}");
+                let args: serde_json::Value = serde_json::from_str(args_str)
+                    .or_else(|_| serde_json::from_str(&repair_json(args_str)))
+                    .unwrap_or_else(|_| json!({}));
+                (id, name, args)
+            })
+            .collect();
 
-            let res = if !readonly_names.contains(&name.as_str()) {
-                tool_error("SUBAGENT_READONLY", format!("Tool '{}' is not allowed in read-only explore subagent.", name), false)
-            } else if let Err(e) = validate_tool_args(&name, &args) {
-                tool_error("INVALID_TOOL_ARGUMENTS", e, true)
-            } else {
-                execute_tool(&name, &args, workspace_dir, None, AgentMode::Ask).await
-            };
+        let results: Vec<String> = futures::future::join_all(prepared_sub.iter().map(|(_, name, args)| {
+            let ws = workspace_dir;
+            async move {
+                if !readonly_names.contains(&name.as_str()) {
+                    tool_error("SUBAGENT_READONLY", format!("Tool '{}' is not allowed in read-only explore subagent.", name), false)
+                } else if let Err(e) = validate_tool_args(name, args) {
+                    tool_error("INVALID_TOOL_ARGUMENTS", e, true)
+                } else {
+                    execute_tool(name, args, ws, None, AgentMode::Ask).await
+                }
+            }
+        }))
+        .await;
+
+        for ((id, _, _), res) in prepared_sub.into_iter().zip(results.into_iter()) {
             let capped = cap_or_spill_tool_result(workspace_dir, &id, &res);
             sub_conv.push(json!({
                 "role": "tool",
@@ -250,5 +279,80 @@ pub(super) fn repair_json(input: &str) -> String {
     }
     
     s
+}
+
+/// Pre-parsed tool call with repaired JSON arguments.
+pub(super) struct PreparedCall {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) args_str: String,
+    pub(super) args: Result<serde_json::Value, String>,
+}
+
+pub(super) fn prepare_tool_calls(
+    sorted_tool_calls: &[(usize, (String, String, String))],
+) -> Vec<PreparedCall> {
+    sorted_tool_calls
+        .iter()
+        .map(|(_, (id, name, args_str))| {
+            let args = match serde_json::from_str::<serde_json::Value>(args_str) {
+                Ok(v) => Ok(v),
+                Err(_) => {
+                    let repaired = repair_json(args_str);
+                    match serde_json::from_str::<serde_json::Value>(&repaired) {
+                        Ok(v) => {
+                            log::info!("Repaired malformed JSON for tool '{}'", name);
+                            Ok(v)
+                        }
+                        Err(e) => Err(format!(
+                            "Failed to parse tool arguments for '{}': {}",
+                            name, e
+                        )),
+                    }
+                }
+            };
+            PreparedCall {
+                id: id.clone(),
+                name: name.clone(),
+                args_str: args_str.clone(),
+                args,
+            }
+        })
+        .collect()
+}
+
+/// True for read-only tools (including `delegate_explore`) that never mutate
+/// files or workspace state and are safe to run concurrently in any order.
+pub(super) fn is_parallel_readonly_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file" | "search" | "list_files" | "find_file" | "find_symbol" | "todo_read" | "delegate_explore"
+    )
+}
+
+/// Partition a turn's tool calls into contiguous `(start, end, is_parallel)` runs.
+/// Any contiguous run of 2+ parallel-safe calls (even after `todo_write` or
+/// `edit_file`) executes concurrently while preserving exact output ordering.
+pub(super) fn partition_parallel_runs(flags: &[bool]) -> Vec<(usize, usize, bool)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < flags.len() {
+        if flags[i] {
+            let mut j = i + 1;
+            while j < flags.len() && flags[j] {
+                j += 1;
+            }
+            if j - i > 1 {
+                runs.push((i, j, true));
+            } else {
+                runs.push((i, j, false));
+            }
+            i = j;
+        } else {
+            runs.push((i, i + 1, false));
+            i += 1;
+        }
+    }
+    runs
 }
 

@@ -156,3 +156,67 @@ pub(super) fn cap_or_spill_tool_result(workspace_dir: &str, tool_call_id: &str, 
     format!("{}\n\n[... {} ...]\n\n{}", head, spill_note, tail)
 }
 
+/// Keep head (6 KB) + tail (14 KB) of large command outputs so build/test
+/// failures at the bottom of `cargo test` / `pytest` / `tsc` are never dropped.
+pub(super) fn truncate_command_output(result: &str) -> String {
+    const MAX_BYTES: usize = 20_000;
+    if result.len() <= MAX_BYTES {
+        return result.to_string();
+    }
+    let head = truncate_utf8_head(result, 6_000);
+    let tail = truncate_utf8_tail(result, 14_000);
+    let omitted = result.len().saturating_sub(head.len() + tail.len());
+    format!(
+        "{}\n\n... ({} bytes omitted in middle; showing first 6 KB + last 14 KB of {} total bytes) ...\n\n{}",
+        head,
+        omitted,
+        result.len(),
+        tail
+    )
+}
+
+/// Format ranked symbol hits with inline definition signatures so the agent
+/// often gets parameter/type info in 1 hop without a follow-up `read_file`.
+pub(super) fn format_symbol_hits(
+    workspace_dir: &str,
+    hits: Vec<crate::commands::indexer::schema::SymbolHit>,
+) -> String {
+    hits.into_iter()
+        .map(|h| {
+            let sig = if !h.symbol.signature.is_empty() {
+                h.symbol.signature
+            } else {
+                let full = Path::new(workspace_dir).join(&h.symbol.file);
+                std::fs::read_to_string(full)
+                    .ok()
+                    .and_then(|c| {
+                        c.lines()
+                            .nth((h.symbol.line as usize).saturating_sub(1))
+                            .map(|l| truncate_utf8_head(l.trim(), 140).to_string())
+                    })
+                    .unwrap_or_default()
+            };
+            if sig.is_empty() {
+                format!(
+                    "{}:{} — {} {} ({})",
+                    h.symbol.file,
+                    h.symbol.line,
+                    h.symbol.kind.as_str(),
+                    h.symbol.name,
+                    h.symbol.language
+                )
+            } else {
+                format!(
+                    "{}:{} ({} {}) | {}",
+                    h.symbol.file,
+                    h.symbol.line,
+                    h.symbol.kind.as_str(),
+                    h.symbol.name,
+                    sig
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
