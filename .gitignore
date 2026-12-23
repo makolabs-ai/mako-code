@@ -4,17 +4,18 @@ node_modules/
 .pnpm-store/
 
 # Build output
+/target/
 dist/
 
-# ClifPad (Tauri desktop app)
+# Mako Code IDE (Tauri desktop app)
 mako-ide/src-tauri/target/
 mako-ide/src-tauri/gen/
 mako-ide/dist/
 mako-ide/node_modules/
 
-# ClifCode (Rust TUI agent)
+# Mako CLI (Rust TUI agent)
 mako-cli/target/
-mako-cli/npm/@clifcode/*/bin/
+mako-cli/npm/@mako/*/bin/
 
 # Environment
 .env
