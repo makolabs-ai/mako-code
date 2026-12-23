@@ -1,3 +1,16 @@
+# [1.79.0](https://github.com/makolabs-ai/mako-code/compare/v1.78.0...v1.79.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ui,agent:** compact tool/command typography, full command block, unbuffered Python live output, and Retry-After 429 handling ([2ffd146](https://github.com/makolabs-ai/mako-code/commit/2ffd146fadaf6f9d63ce910a51d68c58b4a77b6c))
+
+
+### Features
+
+* **ide:** add Mako language highlighting and mako-lsp integration ([951c216](https://github.com/makolabs-ai/mako-code/commit/951c216b6a4c767c81689e5d26ea2a1d3cf15768))
+* **ide:** highlight new Mako v2 keywords, contracts, and types ([7a42945](https://github.com/makolabs-ai/mako-code/commit/7a429454c2cef07d25e32e5a9f9a433fe973c6a2))
+
 # [1.78.0](https://github.com/makolabs-ai/mako-code/compare/v1.77.2...v1.78.0) (2026-12-23)
 
 
